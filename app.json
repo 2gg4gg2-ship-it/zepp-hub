@@ -29,7 +29,8 @@
             "page/glyph",
             "page/keyboard",
             "page/record",
-            "page/zml"
+            "page/zml",
+            "page/chat"
           ]
         },
         "app-side": {

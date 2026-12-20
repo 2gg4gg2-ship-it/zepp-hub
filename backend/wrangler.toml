@@ -5,3 +5,15 @@ compatibility_date = "2025-01-01"
 # Workers AI (Whisper for /stt). Free plan has a daily neuron allowance.
 [ai]
 binding = "AI"
+
+# Цепочка ИИ-провайдеров (порядок задан в src/worker.js: Nvidia → OrcaRouter → Token Harbor → BazaarLink).
+# Здесь только публичные адреса и имена моделей. Ключи НЕ сюда: они в GitHub Secrets и деплой-workflow.
+[vars]
+NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"
+NVIDIA_MODEL = "nvidia/nemotron-3-ultra-550b-a55b"
+ORCAROUTER_BASE_URL = "https://api.orcarouter.ai/v1"
+ORCAROUTER_MODEL = "deepseek/deepseek-v4.1-flash-free"
+TOKENHARBOR_BASE_URL = "https://tokenharbor.ai/v1"
+TOKENHARBOR_MODEL = "deepseek-v4.1-flash:free"
+BAZAARLINK_BASE_URL = "https://api.bazaarlink.ai/v1"
+BAZAARLINK_MODEL = "deepseek/deepseek-flash-free:free"
