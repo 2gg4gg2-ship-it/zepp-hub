@@ -25,4 +25,26 @@ jobs:
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           WORKER_TOKEN: ${{ secrets.TOKEN }}
         run: printf "%s" "$WORKER_TOKEN" | npx wrangler secret put TOKEN
-        
+      - name: Set AI provider keys (только те, что заданы в Secrets)
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+          ORCAROUTER_API_KEY: ${{ secrets.ORCAROUTER_API_KEY }}
+          TOKENHARBOR_API_KEY: ${{ secrets.TOKENHARBOR_API_KEY }}
+          BAZAARLINK_API_KEY: ${{ secrets.BAZAARLINK_API_KEY }}
+        run: |
+          for NAME in NVIDIA_API_KEY ORCAROUTER_API_KEY TOKENHARBOR_API_KEY BAZAARLINK_API_KEY; do
+            VALUE="${!NAME}"
+            if [ -n "$VALUE" ]; then
+              printf "%s" "$VALUE" | npx wrangler secret put "$NAME"
+            else
+              echo "$NAME не задан в Secrets, пропускаю"
+            fi
+          done
+      - name: Check AI providers (информационно, деплой не валит)
+        env:
+          WORKER_TOKEN: ${{ secrets.TOKEN }}
+        run: |
+          curl -s -H "Authorization: Bearer $WORKER_TOKEN" \
+            "https://zepp-hub-worker.arbyz7874.workers.dev/ai/providers?check=1" || true
