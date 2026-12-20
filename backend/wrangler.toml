@@ -1,0 +1,7 @@
+name = "zepp-hub-worker"
+main = "src/worker.js"
+compatibility_date = "2025-01-01"
+
+# Workers AI (Whisper for /stt). Free plan has a daily neuron allowance.
+[ai]
+binding = "AI"

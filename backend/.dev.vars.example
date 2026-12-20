@@ -1,0 +1,2 @@
+# Copy to backend/.dev.vars for `npx wrangler dev`. Never commit the real file.
+TOKEN=dev-only-change-me-to-a-long-random-string

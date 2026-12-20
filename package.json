@@ -1,0 +1,13 @@
+{
+  "name": "zepp-hub-stage0",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Stage-0 test stand for the Zepp Hub on Amazfit Active Max",
+  "scripts": {
+    "build": "zeus build",
+    "preview": "zeus preview"
+  },
+  "dependencies": {
+    "@zeppos/zml": "0.0.28"
+  }
+}

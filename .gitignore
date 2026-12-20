@@ -1,0 +1,23 @@
+# Dependencies and build output
+node_modules/
+dist/
+*.zab
+
+# Secrets: never commit
+.env
+.env.*
+.dev.vars
+*.session
+*.key
+*.pem
+*.p12
+
+# Cloudflare local state
+backend/.wrangler/
+backend/.dev.vars
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
