@@ -30,7 +30,8 @@
             "page/keyboard",
             "page/record",
             "page/zml",
-            "page/chat"
+            "page/chat",
+            "page/browser"
           ]
         },
         "app-side": {

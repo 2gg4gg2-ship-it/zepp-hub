@@ -8,6 +8,8 @@ const TESTS = [
   { title: '2. Клавиатура/голос', page: 'page/keyboard' },
   { title: '3. Запись OPUS', page: 'page/record' },
   { title: '4. ZML + Worker', page: 'page/zml' },
+  { title: '5. ИИ-чат', page: 'page/chat' },
+  { title: '6. Браузер', page: 'page/browser' },
 ]
 
 Page({
@@ -17,7 +19,7 @@ Page({
       y: 50,
       w: 480,
       h: 50,
-      text: 'Stage-0 тесты',
+      text: 'Zepp Hub',
       text_size: 32,
       color: 0xffffff,
       align_h: align.CENTER_H,
@@ -27,10 +29,10 @@ Page({
     TESTS.forEach((t, i) => {
       createWidget(widget.BUTTON, {
         x: 90,
-        y: 120 + i * 72,
+        y: 96 + i * 50,
         w: 300,
-        h: 60,
-        radius: 30,
+        h: 44,
+        radius: 22,
         text: t.title,
         text_size: 26,
         color: 0xffffff,
