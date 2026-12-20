@@ -21,7 +21,7 @@
     }
   },
   "targets": {
-    "active-max": {
+    "default": {
       "module": {
         "page": {
           "pages": [
@@ -41,11 +41,10 @@
       },
       "platforms": [
         {
-          "name": "active-max",
-          "deviceSource": 10813697
+          "st": "r",
+          "dw": 480
         }
-      ],
-      "designWidth": 480
+      ]
     }
   },
   "defaultLanguage": "en-US"
