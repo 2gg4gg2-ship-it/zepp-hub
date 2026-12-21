@@ -1,5 +1,5 @@
 # Генерация PNG-иконок для меню Zepp Hub. Запуск: python3 tools/make_icons.py
-# Рисуем в 4× и уменьшаем LANCZOS: получается сглаженный край без векторного движка.
+# Рисуем в 4крестик и уменьшаем LANCZOS: получается сглаженный край без векторного движка.
 import math, os
 from PIL import Image, ImageDraw
 

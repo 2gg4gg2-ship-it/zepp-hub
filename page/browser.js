@@ -13,7 +13,7 @@ import { COLOR, TYPE, RADIUS } from '../lib/theme.js'
 // Результаты — карточки на #14161B с подсветкой центральной строки (lib/list.js).
 // Статья — читалка: SCROLL_LIST, строки переносятся по пикселям (fitLines, 22 px, ширина 296).
 // Внизу статьи две кнопки: «Ещё» (следующая часть) и «ИИ» (пересказ или вопрос по статье).
-// ⚠ Не проверено на часах: prop.VISIBLE у SCROLL_LIST, item_focus_change_func (E-UI), касание текста внутри списка.
+// Не проверено на часах: prop.VISIBLE у SCROLL_LIST, item_focus_change_func (E-UI), касание текста внутри списка.
 
 let stopStatus = null // остановка таймера строки статуса
 
@@ -233,12 +233,12 @@ Page(
 
       homeW.push(pill({ x: 90, y: 120, w: 300, h: 56, text: 'Поиск', size: TYPE.body, accent: COLOR.browser, onTap: () => openKbd({ lang: 'ru', draft: '' }) }))
       homeW.push(pill({ x: 90, y: 192, w: 300, h: 56, text: 'Открыть ссылку', size: TYPE.body, onTap: () => openKbd({ lang: 'en', draft: 'https://' }) }))
-      homeW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', size: TYPE.body, onTap: () => back() }))
+      homeW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, onTap: () => back() }))
 
       // ---------- результаты ----------
 
       const resList = createRowList({ x: 90, y: 100, w: 300, h: 216, onTap: (i) => openResult(i) })
-      resW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', size: TYPE.body, onTap: () => show('home') }))
+      resW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, onTap: () => show('home') }))
 
       // ---------- чтение ----------
 
@@ -254,18 +254,19 @@ Page(
       })
       readW.push(readList)
       readW.push(pill({ x: 84, y: 324, w: 140, h: 56, text: 'Ещё', size: TYPE.body, onTap: () => loadMore() }))
-      readW.push(pill({ x: 236, y: 324, w: 148, h: 56, text: 'ИИ', size: TYPE.body, accent: COLOR.ai, onTap: () => setAiMenu(true) }))
+      readW.push(pill({ x: 236, y: 324, w: 148, h: 56, text: 'ИИ', icon: 'sparkle', size: TYPE.body, accent: COLOR.ai, onTap: () => setAiMenu(true) }))
 
       // Меню ИИ создаётся последним, поэтому лежит поверх читалки.
       aiW.push(createWidget(widget.FILL_RECT, { x: 80, y: 128, w: 320, h: 212, radius: RADIUS.card, color: COLOR.surface }))
-      aiW.push(pill({ x: 100, y: 140, w: 280, h: 56, text: 'Пересказать кратко', size: TYPE.body, accent: COLOR.ai, onTap: () => ask('Перескажи кратко по-русски, до четырёх предложений.') }))
+      aiW.push(pill({ x: 100, y: 140, w: 280, h: 56, text: 'Пересказать', icon: 'sparkle', size: TYPE.body, accent: COLOR.ai, onTap: () => ask('Перескажи кратко по-русски, до четырёх предложений.') }))
       aiW.push(
         pill({
           x: 100,
           y: 204,
           w: 280,
           h: 56,
-          text: 'Задать свой вопрос',
+          text: 'Задать вопрос',
+          icon: 'keyboard',
           size: TYPE.body,
           onTap: () => {
             kbAsk = true
@@ -273,7 +274,7 @@ Page(
           },
         })
       )
-      aiW.push(pill({ x: 100, y: 268, w: 280, h: 56, text: '← Назад', size: TYPE.body, onTap: () => backFromAi() }))
+      aiW.push(pill({ x: 100, y: 268, w: 280, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, onTap: () => backFromAi() }))
 
       show('home')
     },

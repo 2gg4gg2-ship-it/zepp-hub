@@ -1,6 +1,7 @@
 import { BasePage } from '@zeppos/zml/base-page'
 import { createWidget, widget, align, text_style, prop } from '@zos/ui'
 import { back } from '@zos/router'
+import { COLOR } from '../lib/theme.js'
 
 // Test E5 (+ part of E8): ZML round trip watch -> phone Side Service -> Cloudflare Worker.
 // Measures time and size of each reply. Pass: 10 of 10 requests succeed, ≤ 2 s each.
@@ -39,9 +40,9 @@ function button(x, y, text, onTap) {
     radius: 25,
     text,
     text_size: 22,
-    color: 0xffffff,
-    normal_color: 0x1e3a5f,
-    press_color: 0x2d5a8c,
+    color: COLOR.text,
+    normal_color: COLOR.surfaceAlt,
+    press_color: COLOR.surface,
     click_func: onTap,
   })
 }
@@ -65,7 +66,7 @@ Page(
         h: 130,
         text: 'Лог: пусто',
         text_size: 22,
-        color: 0xffffff,
+        color: COLOR.text,
         text_style: text_style.WRAP,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,

@@ -1,6 +1,7 @@
 import { createWidget, widget, align, text_style, prop } from '@zos/ui'
 import { back } from '@zos/router'
 import { create, id, codec } from '@zos/media'
+import { COLOR } from '../lib/theme.js'
 
 // Test E3: OPUS recording on the watch + playback of the same file.
 // Pass: 5 s recording creates data://record_file.opus and it plays back audibly.
@@ -37,7 +38,7 @@ function startRec() {
     recorder = create(id.RECORDER)
     recorder.setFormat(codec.OPUS, { target_file: FILE })
     recorder.start()
-    log('REC: запись ' + REC_MS / 1000 + ' с → ' + FILE)
+    log('REC: запись ' + REC_MS / 1000 + ' с -> ' + FILE)
     setTimeout(stopRec, REC_MS)
   } catch (e) {
     log('REC ERR: ' + errText(e))
@@ -65,7 +66,7 @@ Page({
       h: 40,
       text: 'Запись OPUS',
       text_size: 28,
-      color: 0xffffff,
+      color: COLOR.text,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
     })
@@ -78,9 +79,9 @@ Page({
       radius: 28,
       text: 'REC 5 с',
       text_size: 24,
-      color: 0xffffff,
-      normal_color: 0x7a1e1e,
-      press_color: 0x9c2d2d,
+      color: COLOR.text,
+      normal_color: COLOR.error,
+      press_color: COLOR.error,
       click_func: () => startRec(),
     })
 
@@ -92,9 +93,9 @@ Page({
       radius: 28,
       text: 'PLAY',
       text_size: 24,
-      color: 0xffffff,
-      normal_color: 0x1e3a5f,
-      press_color: 0x2d5a8c,
+      color: COLOR.text,
+      normal_color: COLOR.surfaceAlt,
+      press_color: COLOR.surface,
       click_func: () => play(),
     })
 
@@ -105,7 +106,7 @@ Page({
       h: 140,
       text: 'Лог: пусто',
       text_size: 22,
-      color: 0xffffff,
+      color: COLOR.text,
       text_style: text_style.WRAP,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
@@ -119,9 +120,9 @@ Page({
       radius: 22,
       text: 'Назад',
       text_size: 24,
-      color: 0xffffff,
-      normal_color: 0x1e3a5f,
-      press_color: 0x2d5a8c,
+      color: COLOR.text,
+      normal_color: COLOR.surfaceAlt,
+      press_color: COLOR.surface,
       click_func: () => back(),
     })
   },

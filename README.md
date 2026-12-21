@@ -6,7 +6,7 @@
 1. Кириллица (укр./рус.) в системном шрифте.
 2. Системная клавиатура и голосовой ввод.
 3. Запись OPUS на часах и воспроизведение.
-4. Связь часы → телефон (Side Service) → Cloudflare Worker через ZML.
+4. Связь часы -> телефон (Side Service) -> Cloudflare Worker через ZML.
 5. Настройки (URL Worker и токен) в Zepp App.
 
 Полная спецификация и критерии — `docs/ARCHITECTURE.md`, раздел 13.
@@ -14,7 +14,7 @@
 
 ---
 
-## ⚠ Что нужно проверить первым
+## Что нужно проверить первым
 
 Часть API взята из документации Zepp OS и вторичных источников и **на устройстве
 не проверена**. Ниже — места, которые могут не сработать при сборке. Ошибка сборки
@@ -22,15 +22,15 @@
 
 | Место | Что проверить |
 |-------|---------------|
-| `app.json` → `targets.active-max`, `platforms[].deviceSource` | Имя target и ID для Active Max. Если `zeus build` ругается, возьмите значения из списка устройств в Zepp Console. |
-| `app.json` → `app.appId` | Сейчас `1234567` — заглушка. Замените на свой appId из Zepp Console. |
-| `app.json` → `permissions` | Пусто. Если запись OPUS падает с ошибкой разрешения, нужный код разрешения уточнить в документации Zepp и добавить сюда. |
-| `app.json` → `icon` | `icon.png` — заглушка 128×128 в корне проекта. |
-| `app-side/index.js` → `readSetting()` | Предполагается глобал `settings.settingsStorage`. Если Worker-тесты пишут «Не заданы…», чтение не сработало. |
-| `setting/index.js` → `Section(...)` | Предполагается `Section({}, child, child)`. |
-| `page/keyboard.js` → `keyboard`, `inputType` из `@zos/ui` | Переписан на документированный объект `keyboard` (версия 0.3). Результат голоса в документации не описан: E2b покажет, что читается через кнопку «Прочитать» (`getTextContext` / `getBuffer`). Если сборка ругается на импорт `inputType`, см. ARCHITECTURE, раздел 5.6. |
-| `page/record.js` → `player.source`, `start()` | Имена методов плеера не подтверждены. Ошибка выводится на экран. |
-| `backend/src/worker.js` → `WHISPER_MODEL` | Имя модели и формат входа (OPUS или WAV) — проверка E6. |
+| `app.json` -> `targets.active-max`, `platforms[].deviceSource` | Имя target и ID для Active Max. Если `zeus build` ругается, возьмите значения из списка устройств в Zepp Console. |
+| `app.json` -> `app.appId` | Сейчас `1234567` — заглушка. Замените на свой appId из Zepp Console. |
+| `app.json` -> `permissions` | Пусто. Если запись OPUS падает с ошибкой разрешения, нужный код разрешения уточнить в документации Zepp и добавить сюда. |
+| `app.json` -> `icon` | `icon.png` — заглушка 128×128 в корне проекта. |
+| `app-side/index.js` -> `readSetting()` | Предполагается глобал `settings.settingsStorage`. Если Worker-тесты пишут «Не заданы…», чтение не сработало. |
+| `setting/index.js` -> `Section(...)` | Предполагается `Section({}, child, child)`. |
+| `page/keyboard.js` -> `keyboard`, `inputType` из `@zos/ui` | Переписан на документированный объект `keyboard` (версия 0.3). Результат голоса в документации не описан: E2b покажет, что читается через кнопку «Прочитать» (`getTextContext` / `getBuffer`). Если сборка ругается на импорт `inputType`, см. ARCHITECTURE, раздел 5.6. |
+| `page/record.js` -> `player.source`, `start()` | Имена методов плеера не подтверждены. Ошибка выводится на экран. |
+| `backend/src/worker.js` -> `WHISPER_MODEL` | Имя модели и формат входа (OPUS или WAV) — проверка E6. |
 
 ---
 
@@ -45,11 +45,11 @@
 ## Шаг 2. Репозиторий
 
 1. Создайте приватный репозиторий `zepp-hub` на GitHub (Private, без README, .gitignore и license).
-2. Add file → Create new file: имя `.github/workflows/unpack-zip.yml`, вставьте содержимое файла из архива и нажмите Commit.
+2. Add file -> Create new file: имя `.github/workflows/unpack-zip.yml`, вставьте содержимое файла из архива и нажмите Commit.
    Этот шаг делается один раз, потому что workflow должен существовать до загрузки архива.
-3. Settings → Actions → General → Workflow permissions → **Read and write** → Save.
-4. Add file → Upload files: загрузите `zepp-hub-stage0.zip` и нажмите Commit.
-5. Вкладка Actions → «Unpack project zip» должна стать зелёной. Архив распакуется в корень репозитория, zip удалится.
+3. Settings -> Actions -> General -> Workflow permissions -> **Read and write** -> Save.
+4. Add file -> Upload files: загрузите `zepp-hub-stage0.zip` и нажмите Commit.
+5. Вкладка Actions -> «Unpack project zip» должна стать зелёной. Архив распакуется в корень репозитория, zip удалится.
 
 Дальше обновления делаются так же: загружаете новый zip, workflow распаковывает его сам.
 Файлы `.gitignore` уже исключают секреты и `node_modules/`.
@@ -99,13 +99,13 @@ zeus build      # создаст файл в dist/ (.zab) — для ручно�
 zeus preview    # выдаст QR-код для установки в режиме разработчика
 ```
 
-Режим разработчика в Zepp App: Профиль → Настройки → О приложении → 7 раз нажмите
-на логотип Zepp. Затем Профиль → часы → Режим разработчика → сканируйте QR.
+Режим разработчика в Zepp App: Профиль -> Настройки -> О приложении -> 7 раз нажмите
+на логотип Zepp. Затем Профиль -> часы -> Режим разработчика -> сканируйте QR.
 QR-код со временем истекает — при необходимости запустите `zeus preview` заново.
 
 ## Шаг 7. Настройки на телефоне
 
-В Zepp App откройте страницу приложения на часах → настройки приложения:
+В Zepp App откройте страницу приложения на часах -> настройки приложения:
 - **Worker URL** — адрес из шага 5;
 - **Worker token** — та же строка, что в `wrangler secret put TOKEN`.
 

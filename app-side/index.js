@@ -7,7 +7,7 @@ const MAX_ECHO = 65536
 const MAX_HISTORY = 6
 const MAX_MSG = 2000
 
-// ⚠ Unverified: how Side Service reads Settings App values. This assumes a global
+// Unverified: how Side Service reads Settings App values. This assumes a global
 // `settings.settingsStorage` object. If it is not available, the call returns null and
 // the Worker tests report "Не заданы…". Record the error text in STAGE0_RESULTS.md (E8).
 function readSetting(key) {
@@ -42,7 +42,7 @@ async function workerGet(path) {
   return parseBody(res)
 }
 
-// ⚠ Unverified on device: that fetch() in Side Service accepts a string `body` with
+// Unverified on device: that fetch() in Side Service accepts a string `body` with
 // method POST. Check it with the AI_CHAT test on the watch (E-AI).
 async function workerPost(path, payload) {
   const cfg = workerConfig()
@@ -72,8 +72,8 @@ function cleanHistory(raw) {
 // Контракт эндпоинтов (сверить со скриптом моста):
 //   GET  /chats                         -> [{ id, title, unread, last }] или { chats: [...] }
 //   GET  /messages?chat_id=ID&limit=N      -> [{ id, out, date, kind, text, duration, transcript }] или { messages: [...] }
-//   POST /send  { chat_id, text, reply_to } -> { ok: true, id }
-// ⚠ Блокер E11: Side Service может не открыть http://127.0.0.1 (документация не описывает localhost).
+//   POST /send  { chat_id, text, reply_to_msg_id } -> { ok: true, id }
+// Блокер E11: Side Service может не открыть http://127.0.0.1 (документация не описывает localhost).
 // Тогда на часах появится текст ошибки «Мост Termux: …», это и есть результат теста.
 const TG_BRIDGE = 'http://127.0.0.1:8765'
 const TG_TIMEOUT_MS = 10000 // короче таймаута часов (15 с), чтобы часы получили текст ошибки
@@ -205,13 +205,13 @@ AppSideService(
         return
       }
       if (method === 'TG_SEND') {
-        // { chat, text, reply_to } -> { ok, id }. Отправка только по явному действию пользователя.
+        // { chat, text, reply_to } из страницы -> мост { chat_id, text, reply_to_msg_id }. Отправка только по явному действию пользователя.
         const chat = String(params.chat || '').trim()
         const text = String(params.text || '').trim().slice(0, TG_SEND_MAX)
         if (!chat) return res(null, { ok: false, error: 'не выбран чат' })
         if (!text) return res(null, { ok: false, error: 'пустое сообщение' })
         const replyTo = params.reply_to === null || params.reply_to === undefined ? null : Number(params.reply_to) || null
-        bridge('POST', '/send', { chat_id: chat, text, reply_to: replyTo })
+        bridge('POST', '/send', { chat_id: chat, text, reply_to_msg_id: replyTo })
           .then((data) => res(null, { ok: true, id: data.id === undefined ? null : data.id }))
           .catch((err) => res(tgFail(err)))
         return

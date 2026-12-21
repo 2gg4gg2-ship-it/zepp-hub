@@ -31,7 +31,7 @@ test('rectInSafe: угол за пределом зоны не проходит'
 
 test('centerRow центрирует ряд и даёт целые x', () => {
   const xs = centerRow([33, 33, 33], 3)
-  // Общая ширина 105, левый край 240 − 52.5 = 187.5 → 188.
+  // Общая ширина 105, левый край 240 − 52.5 = 187.5 -> 188.
   assert.deepEqual(xs, [188, 224, 260])
   for (const x of xs) assert.equal(Number.isInteger(x), true)
 })
@@ -115,7 +115,7 @@ test('служебные и нижние клавиши не меньше 40×48
       const s = K.layoutFor(kb)
       for (let i = K.LETTER_SLOTS; i < K.POOL; i++) {
         if (!s[i]) continue
-        assert.ok(s[i].w >= 40 && s[i].h >= 48, `слот ${i} ${s[i].label}: ${s[i].w}×${s[i].h}`)
+        assert.ok(s[i].w >= 40 && s[i].h >= 48, `слот ${i} ${s[i].label}: ${s[i].w}крестик${s[i].h}`)
       }
     }
   }
@@ -142,13 +142,15 @@ test('нижний ряд: Shift, голос, язык, пробел, отпра
   assert.deepEqual(bottom.map((x) => x.action.t), ['shift', 'voice', 'lang', 'space', 'send'])
 })
 
-test('отправка: пустое поле — ×, с текстом — ✓', () => {
+test('отправка: пустое поле — иконка крестика, с текстом — галочка (подписи нет, иконка PNG)', () => {
   const kb = K.newKbd('ru')
   const empty = K.layoutFor(kb)[K.LETTER_SLOTS + 6]
-  assert.equal(empty.label, '×')
+  assert.equal(empty.label, '')
+  assert.equal(empty.icon, 'close')
   kb.draft = 'привет'
   const full = K.layoutFor(kb)[K.LETTER_SLOTS + 6]
-  assert.equal(full.label, '✓')
+  assert.equal(full.label, '')
+  assert.equal(full.icon, 'check')
   assert.equal(K.press(kb, full.action), 'send')
 })
 
@@ -168,7 +170,7 @@ test('press: буквы, Shift, стирание, режимы', () => {
   assert.equal(kb.mode, 'sym')
 })
 
-test('press: язык по кругу RU → UK → EN → RU', () => {
+test('press: язык по кругу RU -> UK -> EN -> RU', () => {
   const kb = K.newKbd('ru')
   K.press(kb, { t: 'lang' })
   assert.equal(kb.lang, 'uk')
@@ -200,7 +202,7 @@ test('inputText: пусто — подсказка, длинный текст �
   assert.equal(long.length, 11)
 })
 
-test('нормализация языка: ua → uk, неизвестное → ru', () => {
+test('нормализация языка: ua -> uk, неизвестное -> ru', () => {
   assert.equal(K.newKbd('ua').lang, 'uk')
   assert.equal(K.newKbd('xx').lang, 'ru')
   assert.equal(K.nextLang('en'), 'ru')

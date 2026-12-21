@@ -1,5 +1,6 @@
 import { createWidget, widget, align, text_style } from '@zos/ui'
 import { back } from '@zos/router'
+import { COLOR } from '../lib/theme.js'
 
 // Test E1: Cyrillic (Ukrainian + Russian) glyph rendering with the system font.
 // Pass: every letter is readable, no empty boxes ("tofu") in Ukrainian letters.
@@ -8,8 +9,7 @@ const PARAGRAPH = [
   'Привіт, світ! Їжак їсть яблуко. Ґанок, єдність, їхати.',
   'Русский: Съешь ещё этих мягких французских булок.',
   'English: The quick brown fox 0123456789',
-  'Знаки: № — «лапки» … 12:34 ✓ ₴',
-  'Эмодзи: 🙂 🎙 (квадраты = не поддерживается)',
+  'Знаки: № — «лапки» … 12:34 ₴',
 ].join('\n')
 
 Page({
@@ -22,7 +22,7 @@ Page({
       text: PARAGRAPH,
       text_size: 26,
       line_space: 6,
-      color: 0xffffff,
+      color: COLOR.text,
       text_style: text_style.WRAP,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
@@ -37,7 +37,7 @@ Page({
         h: 36,
         text: size + ': Їжак Ґанок Привіт',
         text_size: size,
-        color: 0xffffff,
+        color: COLOR.text,
         align_h: align.CENTER_H,
         align_v: align.CENTER_V,
       })
@@ -51,9 +51,9 @@ Page({
       radius: 22,
       text: 'Назад',
       text_size: 24,
-      color: 0xffffff,
-      normal_color: 0x1e3a5f,
-      press_color: 0x2d5a8c,
+      color: COLOR.text,
+      normal_color: COLOR.surfaceAlt,
+      press_color: COLOR.surface,
       click_func: () => back(),
     })
   },

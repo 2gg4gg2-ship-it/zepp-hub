@@ -8,6 +8,7 @@ import {
   inputType,
 } from '@zos/ui'
 import { back } from '@zos/router'
+import { COLOR } from '../lib/theme.js'
 
 // Test E2: keyboard API from @zos/ui (documented object `keyboard`).
 //
@@ -87,7 +88,7 @@ Page({
       h: 40,
       text: 'Ввод (E2)',
       text_size: 28,
-      color: 0xffffff,
+      color: COLOR.text,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
     })
@@ -99,7 +100,7 @@ Page({
       h: 56,
       text: voiceStatusText(),
       text_size: 20,
-      color: 0xffffff,
+      color: COLOR.text,
       text_style: text_style.WRAP,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,
@@ -114,9 +115,9 @@ Page({
         radius: 25,
         text,
         text_size: 22,
-        color: 0xffffff,
-        normal_color: 0x1e3a5f,
-        press_color: 0x2d5a8c,
+        color: COLOR.text,
+        normal_color: COLOR.surfaceAlt,
+        press_color: COLOR.surface,
         click_func: onTap,
       })
 
@@ -134,7 +135,7 @@ Page({
       h: 70,
       text: 'Откройте CHAR или VOICE, введите текст, затем «Прочитать»',
       text_size: 20,
-      color: 0xffffff,
+      color: COLOR.text,
       text_style: text_style.WRAP,
       align_h: align.CENTER_H,
       align_v: align.CENTER_V,

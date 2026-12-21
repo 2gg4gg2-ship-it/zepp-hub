@@ -1,5 +1,5 @@
 import { BasePage } from '@zeppos/zml/base-page'
-import { background, statusBar, title, panelButton, bubbleSlot, showBubble, hideBubble } from '../lib/components.js'
+import { background, statusBar, title, panelButton, bubbleSlot, showBubble, hideBubble, setPillIcon } from '../lib/components.js'
 import { createKeyboard } from '../lib/keyboard.js'
 import { startVoice, takeVoiceText } from '../lib/voice.js'
 import { measureBubble, stackFromBottom } from '../lib/bubble.js'
@@ -9,10 +9,10 @@ import { COLOR } from '../lib/theme.js'
 
 // Модуль 1: ИИ-чат на круглом экране 480×480.
 // Диалог — пузыри: ответы ИИ слева (#14161B), мои вопросы справа (#6C5CE7, белый текст).
-// Внизу — две симметричные кнопки: «🎤 Голос» и «⌨ Текст». Назад — штатный свайп вправо.
-// Прокрутка истории — свайпом вверх/вниз (lib/gesture.js, E-UI). Кнопок ▲ / ▼ больше нет.
+// Внизу — две симметричные кнопки: «Голос» и «Текст». Назад — штатный свайп вправо.
+// Прокрутка истории — свайпом вверх/вниз (lib/gesture.js, E-UI). Кнопок вверх / вниз больше нет.
 // Запрос: AI_CHAT через Side Service -> Worker /ai/chat. История хранится, пока открыта страница.
-// ⚠ Не проверено на часах: жесты (E-UI), эмодзи в кнопках (E1), пулы пузырей (E-UI).
+// Не проверено на часах: жесты (E-UI), эмодзи в кнопках (E1), пулы пузырей (E-UI).
 
 const VIEW = { top: 100, bottom: 312, leftX: 80, rightX: 400, maxW: 300 }
 const POOL = 6 // пузырей одновременно в ленте
@@ -128,12 +128,14 @@ Page(
         if (!S.listening) {
           if (!startVoice()) return note('Голосовой ввод недоступен (проверка E2c).')
           S.listening = true
-          setText(voiceBtn, '■ Стоп')
+          setText(voiceBtn, 'Стоп')
+          setPillIcon(voiceBtn, 'stop')
           return
         }
         const text = takeVoiceText()
         S.listening = false
-        setText(voiceBtn, '🎤 Голос')
+        setText(voiceBtn, 'Голос')
+        setPillIcon(voiceBtn, 'mic')
         if (text) send(text)
         else note('Речь не распознана: поле пустое.')
       }
@@ -147,9 +149,9 @@ Page(
         onCancel: () => closeKbd(),
       })
 
-      voiceBtn = panelButton({ x: 100, y: 324, w: 136, h: 52, text: '🎤 Голос', accent: COLOR.ai, onTap: toggleVoice })
+      voiceBtn = panelButton({ x: 100, y: 324, w: 136, h: 56, text: 'Голос', icon: ['mic', 'stop'], accent: COLOR.ai, onTap: toggleVoice })
       ctrl.push(voiceBtn)
-      ctrl.push(panelButton({ x: 244, y: 324, w: 136, h: 52, text: '⌨ Текст', outline: true, onTap: openKbd }))
+      ctrl.push(panelButton({ x: 244, y: 324, w: 136, h: 56, text: 'Текст', icon: 'keyboard', outline: true, onTap: openKbd }))
 
       // Свайп вверх — к новым репликам, вниз — к старым.
       onSwipe({

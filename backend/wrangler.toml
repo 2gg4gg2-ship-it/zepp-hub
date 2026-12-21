@@ -6,7 +6,7 @@ compatibility_date = "2025-01-01"
 [ai]
 binding = "AI"
 
-# Цепочка ИИ-провайдеров (порядок задан в src/worker.js: Nvidia → OrcaRouter → Token Harbor → BazaarLink).
+# Цепочка ИИ-провайдеров (порядок задан в src/worker.js: Nvidia -> OrcaRouter -> Token Harbor -> BazaarLink).
 # Здесь только публичные адреса и имена моделей. Ключи НЕ сюда: они в GitHub Secrets и деплой-workflow.
 [vars]
 NVIDIA_BASE_URL = "https://integrate.api.nvidia.com/v1"

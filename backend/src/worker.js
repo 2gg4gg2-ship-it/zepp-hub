@@ -15,7 +15,7 @@
 // Binding:
 //   AI -> Workers AI, declared in wrangler.toml as [ai] binding = "AI"
 
-// ⚠ Unverified on device: exact model id and input format for Whisper on Workers AI.
+// Unverified on device: exact model id and input format for Whisper on Workers AI.
 // Stage-0 check E6 decides whether OPUS (base64) is accepted or WAV is needed.
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo'
 const MAX_ECHO = 65536
@@ -279,7 +279,7 @@ const NAMED_ENTITIES = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
   mdash: '—', ndash: '–', hellip: '…', laquo: '«', raquo: '»',
   copy: '©', reg: '®', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“',
-  bull: '•', middot: '·', times: '×', euro: '€',
+  bull: '•', middot: '·', times: 'крестик', euro: '€',
 }
 
 function decodeEntities(s) {
@@ -457,7 +457,7 @@ const BLOCK_SEL = 'p,div,section,article,li,ul,ol,h1,h2,h3,h4,h5,h6,blockquote,p
 
 // HTMLRewriter (встроен в Workers) выкидывает мусор потоково, без построения дерева.
 // Потом обычной заменой убираем оставшиеся теги и декодируем сущности.
-// ⚠ Лимит CPU на бесплатном плане 10 мс. Проверить на реальных страницах через wrangler tail.
+// Лимит CPU на бесплатном плане 10 мс. Проверить на реальных страницах через wrangler tail.
 async function htmlToText(html) {
   const rewriter = new HTMLRewriter()
     .on(JUNK_SEL, { element(el) { el.remove() } })
