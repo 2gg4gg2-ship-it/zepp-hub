@@ -1,46 +1,38 @@
-import { createWidget, widget, align } from '@zos/ui'
 import { push } from '@zos/router'
+import { COLOR } from '../lib/theme.js'
+import { background, topBar, tile } from '../lib/components.js'
 
-// Touch-first menu. Active Max has only two hardware buttons and JS apps
-// can intercept only long presses, so every action here is a tap target.
-const TESTS = [
-  { title: '1. Кириллица', page: 'page/glyph' },
-  { title: '2. Клавиатура/голос', page: 'page/keyboard' },
-  { title: '3. Запись OPUS', page: 'page/record' },
-  { title: '4. ZML + Worker', page: 'page/zml' },
-  { title: '5. ИИ-чат', page: 'page/chat' },
-  { title: '6. Браузер', page: 'page/browser' },
+// Главное меню: четыре круглые плитки 2×2 в центре экрана. Ничего технического на экране.
+// Касание — переход; Telegram пока без страницы (код заблокирован тестом E11).
+const TILES = [
+  { cx: 140, cy: 175, label: 'ИИ-чат', glyph: 'AI', accent: COLOR.ai, page: 'page/chat' },
+  { cx: 340, cy: 175, label: 'Браузер', glyph: 'www', accent: COLOR.browser, page: 'page/browser' },
+  { cx: 140, cy: 335, label: 'Telegram', glyph: 'TG', accent: COLOR.telegram, sub: 'скоро' },
+  { cx: 340, cy: 335, label: 'Тесты', glyph: '123', accent: COLOR.tests, page: 'page/tests' },
 ]
+
+// Время «ЧЧ:ММ» на момент открытия. Таймера нет, поэтому пока экран открыт, оно не обновляется.
+function clock() {
+  const d = new Date()
+  const pad = (n) => (n < 10 ? '0' + n : String(n))
+  return `${pad(d.getHours())}:${pad(d.getMinutes())}`
+}
 
 Page({
   build() {
-    createWidget(widget.TEXT, {
-      x: 0,
-      y: 50,
-      w: 480,
-      h: 50,
-      text: 'Zepp Hub',
-      text_size: 32,
-      color: 0xffffff,
-      align_h: align.CENTER_H,
-      align_v: align.CENTER_V,
-    })
-
-    TESTS.forEach((t, i) => {
-      createWidget(widget.BUTTON, {
-        x: 90,
-        y: 96 + i * 50,
-        w: 300,
-        h: 44,
-        radius: 22,
-        text: t.title,
-        text_size: 26,
-        color: 0xffffff,
-        normal_color: 0x1e3a5f,
-        press_color: 0x2d5a8c,
-        click_func: () => push({ url: t.page }),
+    background()
+    topBar(clock())
+    TILES.forEach((t) =>
+      tile({
+        cx: t.cx,
+        cy: t.cy,
+        label: t.label,
+        glyph: t.glyph,
+        accent: t.accent,
+        sub: t.sub || '',
+        onTap: t.page ? () => push({ url: t.page }) : null,
       })
-    })
+    )
   },
   onDestroy() {},
 })
