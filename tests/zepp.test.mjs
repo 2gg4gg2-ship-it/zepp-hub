@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import * as T from './lib/theme.js'
 import * as K from './lib/kbd.js'
+import { fitLines, textWidth } from './lib/text.js'
 
 const { SCREEN, SAFE_R, TAP_MIN, rectInSafe, centerRow, chordWidth, ringAngles, safeSpan } = T
 
@@ -60,7 +61,7 @@ test('letterCase: регистр по умолчанию и Shift', () => {
   assert.equal(K.letterCase('?', 'ru', true), '?')
 })
 
-test('раскладки: RU 11/11/10, UK 11/11/11, EN 10/9/7', () => {
+test('раскладки: RU 11/11/10, UK 11/11/10 (Ґ на странице знаков), EN 10/9/7', () => {
   const k = (lang) => K.newKbd(lang)
   const rowsOf = (lang) => {
     const s = K.layoutFor(k(lang))
@@ -69,16 +70,16 @@ test('раскладки: RU 11/11/10, UK 11/11/11, EN 10/9/7', () => {
     return ys.map((y) => letters.filter((x) => x.y === y).length)
   }
   assert.deepEqual(rowsOf('ru'), [11, 11, 10])
-  assert.deepEqual(rowsOf('uk'), [11, 11, 11])
+  assert.deepEqual(rowsOf('uk'), [11, 11, 10])
   assert.deepEqual(rowsOf('en'), [10, 9, 7])
 })
 
 test('RU: строки совпадают с брифом', () => {
   const s = K.layoutFor(K.newKbd('ru')).slice(0, K.LETTER_SLOTS).filter(Boolean)
   const row = (y) => s.filter((x) => x.y === y).map((x) => x.label).join('')
-  assert.equal(row(164), 'ЙЦУКЕНГШЩЗХ')
-  assert.equal(row(204), 'ФЫВАПРОЛДЖЭ')
-  assert.equal(row(244), 'ЯЧСМИТЬБЮ?')
+  assert.equal(row(K.KEY_LETTER.rows[0]), 'ЙЦУКЕНГШЩЗХ')
+  assert.equal(row(K.KEY_LETTER.rows[1]), 'ФЫВАПРОЛДЖЭ')
+  assert.equal(row(K.KEY_LETTER.rows[2]), 'ЯЧСМИТЬБЮ?')
 })
 
 test('все клавиши во всех режимах внутри безопасной зоны', () => {
@@ -106,7 +107,7 @@ test('все клавиши во всех режимах внутри безоп
   }
 })
 
-test('служебные и нижние клавиши не меньше 56×56', () => {
+test('служебные и нижние клавиши не меньше 40×48 (запрос заказчика)', () => {
   for (const lang of ['ru', 'uk', 'en']) {
     for (const mode of ['letters', 'sym', 'sym2']) {
       const kb = K.newKbd(lang)
@@ -114,7 +115,7 @@ test('служебные и нижние клавиши не меньше 56×56
       const s = K.layoutFor(kb)
       for (let i = K.LETTER_SLOTS; i < K.POOL; i++) {
         if (!s[i]) continue
-        assert.ok(s[i].w >= TAP_MIN && s[i].h >= TAP_MIN, `слот ${i} ${s[i].label}: ${s[i].w}×${s[i].h}`)
+        assert.ok(s[i].w >= 40 && s[i].h >= 48, `слот ${i} ${s[i].label}: ${s[i].w}×${s[i].h}`)
       }
     }
   }
@@ -203,4 +204,24 @@ test('нормализация языка: ua → uk, неизвестное →
   assert.equal(K.newKbd('ua').lang, 'uk')
   assert.equal(K.newKbd('xx').lang, 'ru')
   assert.equal(K.nextLang('en'), 'ru')
+})
+
+test('fitLines: строки не шире maxWidth, длинная ссылка режется без потерь', () => {
+  const lines = fitLines('Привет мир, это длинная строка текста для проверки переноса', 200, 22)
+  for (const l of lines) assert.ok(textWidth(l, 22) <= 200, l)
+  assert.ok(lines.length >= 2)
+  const url = fitLines('https://example.com/' + 'a'.repeat(80), 150, 20)
+  for (const l of url) assert.ok(textWidth(l, 20) <= 150, l)
+  assert.equal(url.join(''), 'https://example.com/' + 'a'.repeat(80))
+})
+
+test('fitLines: maxLines обрезает с многоточием в пределах ширины', () => {
+  const capped = fitLines('слово '.repeat(50), 120, 22, 3)
+  assert.equal(capped.length, 3)
+  assert.ok(capped[2].endsWith('…'))
+  assert.ok(textWidth(capped[2], 22) <= 120)
+})
+
+test('поле ввода выше первого ряда букв', () => {
+  assert.ok(K.INPUT.y + K.INPUT.h < K.KEY_LETTER.rows[0])
 })

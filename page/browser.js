@@ -68,11 +68,15 @@ Page(
       let results = []
       let article = null // { url, title, rows, next, total }
       let loading = false
+      let answerShown = false // сейчас показан ответ ИИ вместо статьи
+      let kbAsk = false // клавиатура открыта для вопроса к ИИ
+      const aiW = [] // меню ИИ
 
       // Переключение экранов. Клавиатура — отдельный экран, её показывает kb.open().
       function show(name) {
         screen = name
         kb.close()
+        aiW.forEach((w) => setVisible(w, false))
         homeW.forEach((w) => setVisible(w, name === 'home'))
         resultsW.forEach((w) => setVisible(w, name === 'results'))
         readW.forEach((w) => setVisible(w, name === 'read'))
@@ -129,6 +133,7 @@ Page(
       function openArticle(url, from) {
         prevScreen = from
         article = { url, title: '', rows: [], next: 0, total: 0 }
+        answerShown = false
         show('read')
         setText(headerW, 'Загружаю…')
         setList(readList, [])
@@ -163,7 +168,7 @@ Page(
       }
 
       function loadMore() {
-        if (!article || loading) return
+        if (!article || loading || answerShown) return
         if (article.next == null) {
           setText(headerW, headerText())
           return
@@ -179,11 +184,54 @@ Page(
         onSubmit: (text) => {
           if (!text) return
           kb.clear()
+          if (kbAsk) {
+            kbAsk = false
+            show('read')
+            ask('Ответь по-русски, опираясь на текст статьи. Вопрос: ' + text)
+            return
+          }
           if (looksLikeUrl(text)) openArticle(normalizeUrl(text), 'home')
           else openSearch(text)
         },
-        onCancel: () => closeKbd(),
+        onCancel: () => {
+          kbAsk = false
+          closeKbd()
+        },
       })
+
+      // ---------- ИИ: пересказ и вопрос по статье (AI_CHAT через Worker) ----------
+
+      function setAiMenu(on) {
+        aiW.forEach((w) => setVisible(w, on))
+      }
+
+      function ask(instruction) {
+        if (!article || !article.rows.length) return
+        setAiMenu(false)
+        const text = article.rows.map((r) => r.t).join(' ').slice(0, 1800)
+        setText(headerW, 'ИИ думает…')
+        page
+          .request({ method: 'AI_CHAT', params: { message: instruction + '\n\n' + text, history: [] } })
+          .then((res) => {
+            if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
+            answerShown = true
+            setText(headerW, 'Ответ ИИ')
+            setList(readList, wrapLines(res.reply, WRAP_WIDTH).map((t) => ({ t })))
+          })
+          .catch((err) => setText(headerW, clip('ИИ: ' + errText(err), 24)))
+      }
+
+      // «Назад» в меню ИИ: если показан ответ, возвращает статью; иначе уходит к предыдущему экрану.
+      function backFromAi() {
+        setAiMenu(false)
+        if (answerShown && article) {
+          answerShown = false
+          setText(headerW, headerText())
+          setList(readList, article.rows)
+          return
+        }
+        show(prevScreen === 'results' ? 'results' : 'home')
+      }
 
       // ---------- главная ----------
 
@@ -218,16 +266,26 @@ Page(
         x: 80,
         y: 76,
         w: 320,
-        h: 262,
+        h: 256,
         item_config: [READ_TPL],
         item_config_count: 1,
         data_array: [],
         data_count: 0,
       })
       readW.push(readList)
-      readW.push(btn(80, 350, 100, 40, 'Ещё', 20, () => loadMore()))
-      readW.push(btn(190, 350, 100, 40, 'Назад', 20, () => show(prevScreen === 'results' ? 'results' : 'home')))
-      readW.push(btn(300, 350, 100, 40, 'Поиск', 20, () => show('home')))
+      readW.push(btn(90, 340, 145, 44, 'Ещё', 22, () => loadMore()))
+      readW.push(btn(245, 340, 145, 44, 'ИИ', 22, () => setAiMenu(true)))
+
+      // Меню ИИ создаётся последним, поэтому лежит поверх списка статьи.
+      aiW.push(createWidget(widget.FILL_RECT, { x: 60, y: 150, w: 360, h: 180, radius: 20, color: 0x14161b }))
+      aiW.push(btn(120, 170, 240, 44, 'Пересказать кратко', 20, () => ask('Перескажи кратко по-русски, до четырёх предложений.')))
+      aiW.push(
+        btn(120, 222, 240, 44, 'Задать свой вопрос', 20, () => {
+          kbAsk = true
+          openKbd({ lang: 'ru', draft: '' })
+        })
+      )
+      aiW.push(btn(120, 274, 240, 44, '← Назад', 20, () => backFromAi()))
 
       show('home')
     },
