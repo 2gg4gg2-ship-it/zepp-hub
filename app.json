@@ -5,8 +5,8 @@
     "appName": "zepp-hub-test",
     "appType": "app",
     "version": {
-      "code": 3,
-      "name": "0.0.3"
+      "code": 4,
+      "name": "0.0.4"
     },
     "icon": "icon.png",
     "vender": "personal",
@@ -32,6 +32,7 @@
             "page/zml",
             "page/chat",
             "page/browser",
+            "page/telegram",
             "page/tests"
           ]
         },

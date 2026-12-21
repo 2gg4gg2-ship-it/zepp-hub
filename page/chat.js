@@ -1,125 +1,158 @@
 import { BasePage } from '@zeppos/zml/base-page'
 import { back } from '@zos/router'
-import { btn, txt, setVisible, setText, errText } from '../lib/ui.js'
+import { background, statusBar, title, pill, bubbleSlot, showBubble, hideBubble } from '../lib/components.js'
 import { createKeyboard } from '../lib/keyboard.js'
-import { paginate } from '../lib/text.js'
+import { startVoice, takeVoiceText } from '../lib/voice.js'
+import { measureBubble, stackFromBottom } from '../lib/bubble.js'
+import { errText, setVisible, setText } from '../lib/ui.js'
+import { COLOR, TYPE } from '../lib/theme.js'
 
 // Модуль 1: ИИ-чат на круглом экране 480×480.
-// Ввод через общую клавиатуру (lib/keyboard.js), запрос через Side Service: AI_CHAT -> Worker /ai/chat.
-// ⚠ Не проверено на часах: см. шапку lib/keyboard.js и lib/ui.js.
+// Диалог — пузыри: ответы ИИ слева (#14161B), мои вопросы справа (#8B7CFF). Внизу: назад, голос, клавиатура.
+// Запрос: AI_CHAT через Side Service -> Worker /ai/chat. История хранится, пока открыта страница.
+// Геометрия проверена тестами (tests/tg.test.mjs): каждый пузырь внутри безопасной зоны круга.
+// ⚠ Не проверено на часах: см. шапку lib/components.js (пулы, касание) и lib/voice.js (E2b).
 
-const DEFAULT_REPLY = 'Нажмите «Написать», введите вопрос и отправьте. Ответ появится здесь.'
+const VIEW = { top: 100, bottom: 300, leftX: 90, rightX: 360, maxW: 270 }
+const POOL = 6 // пузырей одновременно в ленте (в зоне 200 px помещается не больше четырёх)
 const MAX_HISTORY = 6 // сколько прошлых реплик отправляем с новым вопросом
 const KEEP_HISTORY = 12 // сколько храним в памяти
+const HELLO = 'Нажмите «Говорить» или «Ввод» и задайте вопрос.'
+
+let stopStatus = null // остановка таймера строки статуса при уходе со страницы
 
 Page(
   BasePage({
     build() {
       const page = this
-      const S = { history: [], pages: [DEFAULT_REPLY], page: 0, busy: false }
-      const chatW = []
-      let replyW = null
-      let pageW = null
+      background()
+      stopStatus = statusBar().stop
+      title('ИИ-чат')
 
-      function showPage() {
-        setText(replyW, S.pages[S.page] || '')
-        setText(pageW, S.pages.length > 1 ? S.page + 1 + '/' + S.pages.length : '')
+      const S = {
+        turns: [{ role: 'assistant', text: HELLO }], // показ: { role: 'user'|'assistant', text }
+        history: [], // отправка в Worker: { role, content }
+        skip: 0, // сколько самых новых реплик пропущено (прокрутка назад)
+        busy: false,
+        listening: false,
+        kbd: false,
       }
 
-      function showMessage(t) {
-        S.pages = [t]
-        S.page = 0
-        showPage()
+      const slots = Array.from({ length: POOL }, () => bubbleSlot())
+      const ctrl = [] // кнопки основного экрана (прячутся на время клавиатуры)
+      let voiceBtn = null
+
+      function render() {
+        const items = S.turns.map((t) => {
+          const m = measureBubble(t.text, VIEW.maxW, { maxLines: 4 }) // 4 строки: два пузыря помещаются в ленту
+          return { mine: t.role === 'user', w: m.w, h: m.bodyH, lines: m.lines }
+        })
+        const { placed } = stackFromBottom(items, {
+          top: VIEW.top,
+          bottom: VIEW.bottom,
+          skip: S.skip,
+          leftX: VIEW.leftX,
+          rightX: VIEW.rightX,
+        })
+        slots.forEach((sl, i) => {
+          const p = placed[i]
+          if (S.kbd || !p) hideBubble(sl)
+          else showBubble(sl, { x: p.x, y: p.y, w: p.w, h: p.h }, { mine: p.item.mine, lines: p.item.lines, accent: COLOR.ai })
+        })
+        ctrl.forEach((w) => setVisible(w, !S.kbd))
       }
 
-      function setPages(t) {
-        S.pages = paginate(t, 110)
-        S.page = 0
-        showPage()
+      function note(text) {
+        S.turns.push({ role: 'assistant', text })
+        S.skip = 0
+        render()
       }
 
-      function pageBy(delta) {
-        if (S.pages.length < 2) return
-        S.page = Math.max(0, Math.min(S.pages.length - 1, S.page + delta))
-        showPage()
-      }
-
-      function showChat() {
-        kb.close()
-        chatW.forEach((w) => setVisible(w, true))
-      }
-
-      function showKbd() {
-        chatW.forEach((w) => setVisible(w, false))
-        kb.open()
-      }
-
-      function clearChat() {
-        S.history = []
-        S.pages = [DEFAULT_REPLY]
-        S.page = 0
-        showPage()
+      function scroll(delta) {
+        S.skip = Math.max(0, Math.min(Math.max(0, S.turns.length - 1), S.skip + delta))
+        render()
       }
 
       function send(text) {
-        if (!text) {
-          showChat()
-          return
-        }
-        if (S.busy) {
-          kb.setDraft(text)
-          showChat()
-          return
-        }
-        // История без текущего вопроса: Worker добавит вопрос в конец сам.
+        if (S.busy) return note('Подождите ответа ИИ.')
         const prior = S.history.slice(-MAX_HISTORY)
-        kb.clear()
+        S.turns.push({ role: 'user', text })
+        S.turns.push({ role: 'assistant', text: 'Думаю…' })
         S.busy = true
-        showChat()
-        showMessage('Думаю…')
+        S.skip = 0
+        render()
 
         page
           .request({ method: 'AI_CHAT', params: { message: text, history: prior } })
           .then((res) => {
             S.busy = false
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
+            const reply = String(res.reply)
             S.history = S.history
               .concat([
                 { role: 'user', content: text },
-                { role: 'assistant', content: String(res.reply) },
+                { role: 'assistant', content: reply },
               ])
               .slice(-KEEP_HISTORY)
-            setPages(res.reply)
+            S.turns[S.turns.length - 1].text = reply
+            render()
           })
           .catch((err) => {
             S.busy = false
-            // Вопрос не теряем: вернём его в поле, чтобы можно было отправить ещё раз.
-            kb.setDraft(text)
-            showMessage('Ошибка: ' + errText(err))
+            S.turns[S.turns.length - 1].text = 'Ошибка: ' + errText(err)
+            render()
           })
       }
 
-      // Экран ответа
-      chatW.push(txt(140, 40, 200, 32, 'ИИ-чат', 24))
-      replyW = txt(90, 76, 300, 146, DEFAULT_REPLY, 20)
-      pageW = txt(176, 230, 128, 40, '', 20)
-      chatW.push(replyW, pageW)
-      chatW.push(btn(90, 230, 80, 40, 'Вверх', 18, () => pageBy(-1)))
-      chatW.push(btn(310, 230, 80, 40, 'Вниз', 18, () => pageBy(1)))
-      chatW.push(btn(90, 280, 300, 48, 'Написать', 24, () => showKbd()))
-      chatW.push(btn(90, 338, 140, 44, 'Очистить', 20, () => clearChat()))
-      chatW.push(btn(250, 338, 140, 44, 'Назад', 22, () => back()))
+      function openKbd() {
+        S.kbd = true
+        render()
+        kb.open({ lang: 'ru', draft: '' })
+      }
 
-      // Клавиатура
+      function closeKbd() {
+        kb.close()
+        S.kbd = false
+        render()
+      }
+
+      // Голос: первое нажатие включает системный ввод, второе забирает текст и отправляет (lib/voice.js).
+      function toggleVoice() {
+        if (S.busy) return
+        if (!S.listening) {
+          if (!startVoice()) return note('Голосовой ввод недоступен (проверка E2c).')
+          S.listening = true
+          setText(voiceBtn, 'Стоп')
+          return
+        }
+        const text = takeVoiceText()
+        S.listening = false
+        setText(voiceBtn, 'Говорить')
+        if (text) send(text)
+        else note('Речь не распознана: поле пустое.')
+      }
+
       const kb = createKeyboard({
-        submitLabel: () => 'Отпр',
-        onSubmit: (text) => send(text),
-        onCancel: () => showChat(),
+        onSubmit: (text) => {
+          kb.clear()
+          closeKbd()
+          send(text)
+        },
+        onCancel: () => closeKbd(),
       })
 
-      showChat()
-      showPage()
+      ctrl.push(pill({ x: 84, y: 324, w: 56, h: 56, text: '←', size: TYPE.body, onTap: () => back() }))
+      voiceBtn = pill({ x: 148, y: 324, w: 184, h: 56, text: 'Говорить', size: TYPE.body, accent: COLOR.ai, onTap: toggleVoice })
+      ctrl.push(voiceBtn)
+      ctrl.push(pill({ x: 340, y: 324, w: 56, h: 56, text: 'Ввод', size: TYPE.caption, onTap: openKbd }))
+      ctrl.push(pill({ x: 380, y: 160, w: 56, h: 56, text: '▲', size: TYPE.body, onTap: () => scroll(1) }))
+      ctrl.push(pill({ x: 380, y: 220, w: 56, h: 56, text: '▼', size: TYPE.body, onTap: () => scroll(-1) }))
+
+      render()
     },
-    onDestroy() {},
+    onDestroy() {
+      if (stopStatus) stopStatus()
+      stopStatus = null
+    },
   })
 )

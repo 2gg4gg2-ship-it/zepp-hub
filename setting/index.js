@@ -17,6 +17,11 @@ AppSettingsPage({
         label: 'Worker token',
         settingsKey: 'workerToken',
         placeholder: 'та же строка, что в wrangler secret',
+      }),
+      TextInput({
+        label: 'Токен моста Termux',
+        settingsKey: 'bridgeToken',
+        placeholder: 'та же строка, что в скрипте моста (X-Bridge-Token)',
       })
     )
   },

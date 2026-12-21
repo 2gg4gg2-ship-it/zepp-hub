@@ -1,48 +1,37 @@
 import { BasePage } from '@zeppos/zml/base-page'
 import { createWidget, widget, prop } from '@zos/ui'
 import { back } from '@zos/router'
-import { btn, txt, setVisible, setText, errText } from '../lib/ui.js'
+import { background, statusBar, title, label, pill } from '../lib/components.js'
 import { createKeyboard } from '../lib/keyboard.js'
-import { wrapLines, clip, looksLikeUrl, normalizeUrl } from '../lib/text.js'
+import { createRowList } from '../lib/list.js'
+import { fitLines, fitOne, looksLikeUrl, normalizeUrl } from '../lib/text.js'
+import { errText, setVisible, setText } from '../lib/ui.js'
+import { COLOR, TYPE, RADIUS } from '../lib/theme.js'
 
 // Модуль 2: текстовый браузер. Поиск и чтение идут через Worker:
 //   WEB_SEARCH -> /web/search?q=...      WEB_READ -> /web/read?url=...&from=...
-// Списки — SCROLL_LIST (API 2.0): нативная вертикальная прокрутка с инерцией.
-// Из документации: createWidget(widget.SCROLL_LIST, {...}), setProperty(prop.UPDATE_DATA, {...}),
-// item_click_func(list, index, key). Текст статьи режется на строки здесь же (wrapLines).
-//
-// ⚠ Не проверено на часах: prop.VISIBLE у SCROLL_LIST, ширина строк (WRAP_WIDTH),
-//   и что вертикальный свайп списка не перехватывается системой.
+// Результаты — карточки на #14161B с подсветкой центральной строки (lib/list.js).
+// Статья — читалка: SCROLL_LIST, строки переносятся по пикселям (fitLines, 22 px, ширина 296).
+// Внизу статьи две кнопки: «Ещё» (следующая часть) и «ИИ» (пересказ или вопрос по статье).
+// ⚠ Не проверено на часах: prop.VISIBLE у SCROLL_LIST, item_focus_change_func (E-UI), касание текста внутри списка.
 
-const WRAP_WIDTH = 26
-const LINE_H = 28
+let stopStatus = null // остановка таймера строки статуса
+
+const READ_W = 296 // ширина строки текста статьи (поле 300 px, запас 4)
+const READ_LINE = 30 // высота строки текста: 22 px шрифт + интерлиньяж
 
 const READ_TPL = {
   type_id: 1,
-  item_height: LINE_H,
-  item_bg_color: 0x000000,
+  item_height: READ_LINE,
+  item_bg_color: COLOR.bg,
   item_bg_radius: 0,
-  text_view: [{ x: 6, y: 0, w: 300, h: LINE_H, key: 't', color: 0xffffff, text_size: 20 }],
+  text_view: [{ x: 2, y: 0, w: READ_W, h: READ_LINE, key: 't', color: COLOR.text, text_size: TYPE.body }],
   text_view_count: 1,
   image_view: [],
   image_view_count: 0,
 }
 
-const RESULT_TPL = {
-  type_id: 1,
-  item_height: 64,
-  item_bg_color: 0x1e3a5f,
-  item_bg_radius: 14,
-  text_view: [
-    { x: 14, y: 6, w: 290, h: 28, key: 'title', color: 0xffffff, text_size: 20, action: true },
-    { x: 14, y: 34, w: 290, h: 24, key: 'snip', color: 0xb0c4de, text_size: 16, action: true },
-  ],
-  text_view_count: 2,
-  image_view: [],
-  image_view_count: 0,
-}
-
-// Обновление данных списка. type_id всегда 1, потому что шаблон один.
+// Обновление данных обычного списка (читалка). Без подсветки.
 function setList(list, rows, keepPosition = false) {
   list.setProperty(prop.UPDATE_DATA, {
     data_type_config: rows.length ? [{ start: 0, end: rows.length - 1, type_id: 1 }] : [],
@@ -57,35 +46,40 @@ Page(
   BasePage({
     build() {
       const page = this
+      background()
+      stopStatus = statusBar().stop
+      const titleW = title('Браузер')
+
       const homeW = []
-      const resultsW = []
+      const resW = []
       const readW = []
-      let headerW = null
-      let resList = null
+      const aiW = []
       let readList = null
-      let screen = 'home'
-      let prevScreen = 'home'
       let results = []
       let article = null // { url, title, rows, next, total }
       let loading = false
-      let answerShown = false // сейчас показан ответ ИИ вместо статьи
+      let answerShown = false // показан ответ ИИ вместо статьи
       let kbAsk = false // клавиатура открыта для вопроса к ИИ
-      const aiW = [] // меню ИИ
+      let screen = 'home'
+      let prevScreen = 'home'
 
-      // Переключение экранов. Клавиатура — отдельный экран, её показывает kb.open().
+      // Переключение экранов. Клавиатура — отдельный экран, его показывает kb.open().
       function show(name) {
         screen = name
         kb.close()
         aiW.forEach((w) => setVisible(w, false))
         homeW.forEach((w) => setVisible(w, name === 'home'))
-        resultsW.forEach((w) => setVisible(w, name === 'results'))
+        resW.forEach((w) => setVisible(w, name === 'results'))
         readW.forEach((w) => setVisible(w, name === 'read'))
+        if (name === 'results') resList.show(true)
+        else resList.show(false)
       }
 
       function openKbd(opts) {
         if (screen !== 'kbd') prevScreen = screen
         screen = 'kbd'
-        ;[...homeW, ...resultsW, ...readW].forEach((w) => setVisible(w, false))
+        ;[...homeW, ...resW, ...readW, ...aiW].forEach((w) => setVisible(w, false))
+        resList.show(false)
         kb.open(opts)
       }
 
@@ -95,7 +89,8 @@ Page(
 
       function headerText() {
         if (!article) return ''
-        return clip(article.title, 20) + (article.next == null ? ' · конец' : '')
+        const end = article.next == null ? ' · конец' : ''
+        return fitOne(article.title + end, 240, TYPE.heading)
       }
 
       // ---------- поиск ----------
@@ -103,24 +98,21 @@ Page(
       function openSearch(q) {
         results = []
         show('results')
-        setText(headerW, clip('Ищу: ' + q, 22))
-        setList(resList, [])
+        setText(titleW, fitOne('Ищу: ' + q, 240, TYPE.heading))
+        resList.setRows([])
         page
           .request({ method: 'WEB_SEARCH', params: { q } })
           .then((res) => {
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
             results = (res.results || []).slice(0, 10)
             if (!results.length) {
-              setText(headerW, 'Ничего не нашлось')
+              setText(titleW, 'Ничего не нашлось')
               return
             }
-            setText(headerW, clip('Результатов: ' + results.length, 22))
-            setList(
-              resList,
-              results.map((r) => ({ title: clip(r.title, 26), snip: clip(r.snippet || r.url, 34) }))
-            )
+            setText(titleW, fitOne('Результатов: ' + results.length, 240, TYPE.heading))
+            resList.setRows(results.map((r) => ({ title: fitOne(r.title, 268, TYPE.body), snip: fitOne(r.snippet || r.url, 268, TYPE.caption) })))
           })
-          .catch((err) => setText(headerW, clip('Ошибка: ' + errText(err), 24)))
+          .catch((err) => setText(titleW, fitOne('Ошибка: ' + errText(err), 240, TYPE.heading)))
       }
 
       function openResult(index) {
@@ -135,7 +127,7 @@ Page(
         article = { url, title: '', rows: [], next: 0, total: 0 }
         answerShown = false
         show('read')
-        setText(headerW, 'Загружаю…')
+        setText(titleW, 'Загружаю…')
         setList(readList, [])
         fetchPage(0, true)
       }
@@ -153,34 +145,33 @@ Page(
             target.url = res.url || target.url
             target.title = res.title || target.url
             for (const block of res.blocks || []) {
-              for (const line of wrapLines(block, WRAP_WIDTH)) target.rows.push({ t: line })
+              for (const line of fitLines(block, READ_W, TYPE.body)) target.rows.push({ t: line })
               target.rows.push({ t: '' })
             }
             target.next = res.next
             target.total = res.total
-            setText(headerW, headerText())
+            setText(titleW, headerText())
             setList(readList, target.rows, !first)
           })
           .catch((err) => {
             loading = false
-            setText(headerW, clip('Ошибка: ' + errText(err), 24))
+            setText(titleW, fitOne('Ошибка: ' + errText(err), 240, TYPE.heading))
           })
       }
 
       function loadMore() {
         if (!article || loading || answerShown) return
         if (article.next == null) {
-          setText(headerW, headerText())
+          setText(titleW, headerText())
           return
         }
-        setText(headerW, 'Загружаю…')
+        setText(titleW, 'Загружаю…')
         fetchPage(article.next, false)
       }
 
       // ---------- клавиатура ----------
 
       const kb = createKeyboard({
-        submitLabel: (draft) => (looksLikeUrl(draft) ? 'Идти' : 'Найти'),
         onSubmit: (text) => {
           if (!text) return
           kb.clear()
@@ -208,17 +199,22 @@ Page(
       function ask(instruction) {
         if (!article || !article.rows.length) return
         setAiMenu(false)
-        const text = article.rows.map((r) => r.t).join(' ').slice(0, 1800)
-        setText(headerW, 'ИИ думает…')
+        const text = article.rows
+          .map((r) => r.t)
+          .join(' ')
+          .slice(0, 1800)
+        setText(titleW, 'ИИ думает…')
         page
           .request({ method: 'AI_CHAT', params: { message: instruction + '\n\n' + text, history: [] } })
           .then((res) => {
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
             answerShown = true
-            setText(headerW, 'Ответ ИИ')
-            setList(readList, wrapLines(res.reply, WRAP_WIDTH).map((t) => ({ t })))
+            setText(titleW, 'Ответ ИИ')
+            const lines = []
+            for (const line of fitLines(res.reply, READ_W, TYPE.body)) lines.push({ t: line })
+            setList(readList, lines)
           })
-          .catch((err) => setText(headerW, clip('ИИ: ' + errText(err), 24)))
+          .catch((err) => setText(titleW, fitOne('ИИ: ' + errText(err), 240, TYPE.heading)))
       }
 
       // «Назад» в меню ИИ: если показан ответ, возвращает статью; иначе уходит к предыдущему экрану.
@@ -226,7 +222,7 @@ Page(
         setAiMenu(false)
         if (answerShown && article) {
           answerShown = false
-          setText(headerW, headerText())
+          setText(titleW, headerText())
           setList(readList, article.rows)
           return
         }
@@ -235,60 +231,55 @@ Page(
 
       // ---------- главная ----------
 
-      homeW.push(txt(120, 40, 240, 36, 'Браузер', 24))
-      homeW.push(btn(90, 120, 300, 52, 'Поиск', 24, () => openKbd({ lang: 'ru', draft: '' })))
-      homeW.push(btn(90, 184, 300, 52, 'Открыть ссылку', 20, () => openKbd({ lang: 'en', draft: 'https://' })))
-      homeW.push(btn(150, 300, 180, 44, 'Назад', 22, () => back()))
+      homeW.push(pill({ x: 90, y: 120, w: 300, h: 56, text: 'Поиск', size: TYPE.body, accent: COLOR.browser, onTap: () => openKbd({ lang: 'ru', draft: '' }) }))
+      homeW.push(pill({ x: 90, y: 192, w: 300, h: 56, text: 'Открыть ссылку', size: TYPE.body, onTap: () => openKbd({ lang: 'en', draft: 'https://' }) }))
+      homeW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', size: TYPE.body, onTap: () => back() }))
 
       // ---------- результаты ----------
 
-      headerW = txt(130, 40, 220, 32, '', 20)
-      resultsW.push(headerW)
-      resList = createWidget(widget.SCROLL_LIST, {
-        x: 80,
-        y: 76,
-        w: 320,
-        h: 290,
-        item_space: 6,
-        item_config: [RESULT_TPL],
-        item_config_count: 1,
-        data_array: [],
-        data_count: 0,
-        item_click_func: (list, index) => openResult(index),
-      })
-      resultsW.push(resList)
-      resultsW.push(btn(150, 376, 180, 40, 'Назад', 20, () => show('home')))
+      const resList = createRowList({ x: 90, y: 100, w: 300, h: 216, onTap: (i) => openResult(i) })
+      resW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', size: TYPE.body, onTap: () => show('home') }))
 
       // ---------- чтение ----------
 
-      readW.push(headerW)
       readList = createWidget(widget.SCROLL_LIST, {
-        x: 80,
-        y: 76,
-        w: 320,
-        h: 256,
+        x: 90,
+        y: 100,
+        w: 300,
+        h: 216,
         item_config: [READ_TPL],
         item_config_count: 1,
         data_array: [],
         data_count: 0,
       })
       readW.push(readList)
-      readW.push(btn(90, 340, 145, 44, 'Ещё', 22, () => loadMore()))
-      readW.push(btn(245, 340, 145, 44, 'ИИ', 22, () => setAiMenu(true)))
+      readW.push(pill({ x: 84, y: 324, w: 140, h: 56, text: 'Ещё', size: TYPE.body, onTap: () => loadMore() }))
+      readW.push(pill({ x: 236, y: 324, w: 148, h: 56, text: 'ИИ', size: TYPE.body, accent: COLOR.ai, onTap: () => setAiMenu(true) }))
 
-      // Меню ИИ создаётся последним, поэтому лежит поверх списка статьи.
-      aiW.push(createWidget(widget.FILL_RECT, { x: 60, y: 150, w: 360, h: 180, radius: 20, color: 0x14161b }))
-      aiW.push(btn(120, 170, 240, 44, 'Пересказать кратко', 20, () => ask('Перескажи кратко по-русски, до четырёх предложений.')))
+      // Меню ИИ создаётся последним, поэтому лежит поверх читалки.
+      aiW.push(createWidget(widget.FILL_RECT, { x: 80, y: 128, w: 320, h: 212, radius: RADIUS.card, color: COLOR.surface }))
+      aiW.push(pill({ x: 100, y: 140, w: 280, h: 56, text: 'Пересказать кратко', size: TYPE.body, accent: COLOR.ai, onTap: () => ask('Перескажи кратко по-русски, до четырёх предложений.') }))
       aiW.push(
-        btn(120, 222, 240, 44, 'Задать свой вопрос', 20, () => {
-          kbAsk = true
-          openKbd({ lang: 'ru', draft: '' })
+        pill({
+          x: 100,
+          y: 204,
+          w: 280,
+          h: 56,
+          text: 'Задать свой вопрос',
+          size: TYPE.body,
+          onTap: () => {
+            kbAsk = true
+            openKbd({ lang: 'ru', draft: '' })
+          },
         })
       )
-      aiW.push(btn(120, 274, 240, 44, '← Назад', 20, () => backFromAi()))
+      aiW.push(pill({ x: 100, y: 268, w: 280, h: 56, text: '← Назад', size: TYPE.body, onTap: () => backFromAi() }))
 
       show('home')
     },
-    onDestroy() {},
+    onDestroy() {
+      if (stopStatus) stopStatus()
+      stopStatus = null
+    },
   })
 )

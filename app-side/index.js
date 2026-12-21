@@ -1,4 +1,5 @@
 import { BaseSideService } from '@zeppos/zml/base-side'
+import { normalizeChats, normalizeMessages, TG_LIMITS } from '../lib/tg.js'
 
 // Side Service runs on the iPhone-equivalent phone (here: iQOO, inside the Zepp App).
 // It is the only place with internet access, so every Worker call goes through here.
@@ -66,6 +67,66 @@ function cleanHistory(raw) {
     .map((m) => ({ role: m.role, content: m.content.slice(0, MAX_MSG) }))
 }
 
+// ---------- Telegram: локальный мост Termux (ARCHITECTURE 5.4, D10) ----------
+// Скрипт на Telethon слушает только 127.0.0.1:8765 и требует заголовок X-Bridge-Token.
+// Контракт эндпоинтов (сверить со скриптом моста):
+//   GET  /chats                         -> [{ id, title, unread, last }] или { chats: [...] }
+//   GET  /messages?chat_id=ID&limit=N      -> [{ id, out, date, kind, text, duration, transcript }] или { messages: [...] }
+//   POST /send  { chat, text, reply_to } -> { ok: true, id }
+// ⚠ Блокер E11: Side Service может не открыть http://127.0.0.1 (документация не описывает localhost).
+// Тогда на часах появится текст ошибки «Мост Termux: …», это и есть результат теста.
+const TG_BRIDGE = 'http://127.0.0.1:8765'
+const TG_TIMEOUT_MS = 10000 // короче таймаута часов (15 с), чтобы часы получили текст ошибки
+const TG_SEND_MAX = 1000
+
+function bridgeToken() {
+  const t = readSetting('bridgeToken')
+  if (!t) throw new Error('не задан токен моста (настройки Zepp App: «Токен моста Termux»)')
+  return String(t)
+}
+
+function withTimeout(promise, ms) {
+  let timer = null
+  const guard = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(new Error('таймаут ' + ms / 1000 + ' с')), ms)
+  })
+  return Promise.race([promise, guard]).finally(() => clearTimeout(timer))
+}
+
+// Ответ моста: JSON. Не JSON или { ok: false } — ошибка с текстом для часов.
+function parseBridge(res) {
+  const raw = res.body
+  let data = raw
+  if (typeof raw === 'string') {
+    try {
+      data = JSON.parse(raw)
+    } catch (e) {
+      throw new Error('мост ответил не JSON: ' + raw.slice(0, 60))
+    }
+  }
+  if (!data || data.ok === false) {
+    throw new Error((data && data.error) || 'пустой ответ моста')
+  }
+  return data
+}
+
+async function bridge(method, path, payload) {
+  const token = bridgeToken()
+  const opts = { url: TG_BRIDGE + path, method, headers: { 'X-Bridge-Token': token } }
+  if (payload !== undefined) {
+    opts.headers['Content-Type'] = 'application/json'
+    opts.body = JSON.stringify(payload)
+  }
+  const res = await withTimeout(fetch(opts), TG_TIMEOUT_MS)
+  return parseBridge(res)
+}
+
+// Текст для экрана часов: что случилось и где искать причину.
+function tgFail(err) {
+  const msg = (err && err.message) || String(err)
+  return 'Мост Termux: ' + msg + '. Запущен ли скрипт в Termux на порту 8765?'
+}
+
 AppSideService(
   BaseSideService({
     onInit() {
@@ -125,6 +186,34 @@ AppSideService(
         workerGet('/web/read?url=' + encodeURIComponent(target) + '&from=' + from)
           .then((body) => res(null, body))
           .catch((err) => res(String((err && err.message) || err)))
+        return
+      }
+      if (method === 'TG_CHATS') {
+        bridge('GET', '/chats')
+          .then((data) => res(null, { ok: true, chats: normalizeChats(data) }))
+          .catch((err) => res(tgFail(err)))
+        return
+      }
+      if (method === 'TG_MESSAGES') {
+        // { chat, limit } -> { ok, messages: [...] }. Лимит и длина ответа ограничены: BLE ≤ 8 КБ (E5).
+        const chat = String(params.chat || '').trim()
+        if (!chat) return res(null, { ok: false, error: 'не выбран чат' })
+        const limit = Math.min(TG_LIMITS.messages, Math.max(1, parseInt(params.limit, 10) || TG_LIMITS.messages))
+        bridge('GET', '/messages?chat_id=' + encodeURIComponent(chat) + '&limit=' + limit)
+          .then((data) => res(null, { ok: true, messages: normalizeMessages(data, limit) }))
+          .catch((err) => res(tgFail(err)))
+        return
+      }
+      if (method === 'TG_SEND') {
+        // { chat, text, reply_to } -> { ok, id }. Отправка только по явному действию пользователя.
+        const chat = String(params.chat || '').trim()
+        const text = String(params.text || '').trim().slice(0, TG_SEND_MAX)
+        if (!chat) return res(null, { ok: false, error: 'не выбран чат' })
+        if (!text) return res(null, { ok: false, error: 'пустое сообщение' })
+        const replyTo = params.reply_to === null || params.reply_to === undefined ? null : Number(params.reply_to) || null
+        bridge('POST', '/send', { chat, text, reply_to: replyTo })
+          .then((data) => res(null, { ok: true, id: data.id === undefined ? null : data.id }))
+          .catch((err) => res(tgFail(err)))
         return
       }
       res('unknown method: ' + method)
