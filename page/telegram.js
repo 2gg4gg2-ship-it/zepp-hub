@@ -1,33 +1,39 @@
 import { BasePage } from '@zeppos/zml/base-page'
-import { back } from '@zos/router'
-import { background, statusBar, title, label, pill, bubbleSlot, showBubble, hideBubble, cardSlot, showCard, hideCard } from '../lib/components.js'
+import { background, statusBar, title, label, panelButton, bubbleSlot, showBubble, hideBubble, cardSlot, showCard, hideCard, chatRowSlot, showChatRow, hideChatRow } from '../lib/components.js'
 import { createKeyboard } from '../lib/keyboard.js'
-import { createRowList } from '../lib/list.js'
 import { measureBubble, stackFromBottom, BUBBLE } from '../lib/bubble.js'
-import { normalizeChats, normalizeMessages, bodyOf, isCircleMedia, fmtClock, fmtDuration, TG_LIMITS } from '../lib/tg.js'
+import { normalizeChats, normalizeMessages, bodyOf, isCircleMedia, fmtClock, fmtDuration, avatarColor, initialOf, TG_LIMITS } from '../lib/tg.js'
 import { fitLines, fitOne } from '../lib/text.js'
 import { startVoice, takeVoiceText } from '../lib/voice.js'
+import { onSwipe, offSwipe } from '../lib/gesture.js'
 import { errText, setVisible, setText } from '../lib/ui.js'
 import { COLOR, TYPE, centerRow } from '../lib/theme.js'
 
 // Модуль 3: Telegram — личный клиент через локальный мост Termux (ARCHITECTURE 5.4, решение D10).
-// Запросы идут через Side Service: TG_CHATS, TG_MESSAGES, TG_SEND -> http://127.0.0.1:8765 (app-side/index.js).
-// Экран: список чатов → лента выбранного чата. Пузыри собеседника слева (#14161B), мои справа (#2AABEE),
-// время мелко под пузырём. Голосовые и кружки — карточки с кольцом по контуру и кнопкой ▶ в центре.
-// Ответ: голос (текст уходит в поле для проверки) или клавиатура, быстрые ответы, reply_to.
-// Нажатие на пузырь выбирает его для ответа, повторное нажатие отменяет выбор.
-// Текст ошибки моста выводится на экран (блок «Ошибка» внизу ленты или над списком чатов).
-// ⚠ Не проверено на часах: E11 (loopback 127.0.0.1 из Side Service), E3 (воспроизведение), E-UI.
+// Запросы через Side Service: TG_CHATS, TG_MESSAGES, TG_SEND -> http://127.0.0.1:8765 (app-side/index.js).
+//
+// Список чатов: карточки 72 px с круглым аватаром 44 px и первой буквой имени, прокрутка свайпом.
+// Лента чата: пузыри собеседника слева (#14161B), мои справа (#2AABEE), время мелко под пузырём;
+// голосовые и кружки — карточки с тонким кольцом (3 px) и кнопкой ▶ в центре.
+// Внизу две симметричные кнопки: «🎤 Голос» и «⌨ Текст». «⌨ Текст» открывает меню быстрых ответов
+// («Хорошо», «Позже», «Позвоню») и «⌨ Своё…» (клавиатура). Свайп вправо из ленты — назад к чатам.
+// Свайп вверх/вниз прокручивает список или ленту (lib/gesture.js, E-UI). Кнопок ▲ / ▼ больше нет.
+// ⚠ Не проверено на часах: E11 (loopback 127.0.0.1), E3 (воспроизведение), жесты (E-UI), эмодзи (E1).
 
 let stopStatus = null
 
-const VIEW = { top: 100, bottom: 256, leftX: 112, rightX: 372, maxW: 260 }
-const CARD = { w: 260, bodyH: 120 }
+const THREAD_X = { leftX: 100, rightX: 380, maxW: 280 }
+const TOP = 100
+const BOTTOM_FULL = 312 // лента до нижней панели
+const BOTTOM_SHORT = 256 // лента, когда показаны сообщение или меню
+const CARD = { w: 280, bodyH: 112 }
 const POOL_BUBBLES = 6
 const POOL_CARDS = 2
 const QUICK = ['Хорошо', 'Позже', 'Позвоню']
-const QUICK_W = [104, 92, 104]
+const QUICK_W = [100, 90, 100]
 const QUICK_X = centerRow(QUICK_W, 8)
+const ROWS = 3 // видимых карточек чатов
+const ROW = { x: 90, y0: 108, w: 300, h: 72, gap: 8 }
 
 Page(
   BasePage({
@@ -35,35 +41,42 @@ Page(
       const page = this
       background()
       stopStatus = statusBar().stop
-      const titleW = title('Telegram')
+      const titleWidget = title('Telegram')
 
       const S = {
         screen: 'chats', // 'chats' | 'thread'
         chats: [],
-        chat: null, // { id, title, ... } открытого чата
+        listTop: 0, // индекс первого видимого чата
+        chat: null, // открытый чат: { id, title }
         msgs: [], // хронология: старые → новые
-        skip: 0, // сколько самых новых пропущено (прокрутка назад)
+        skip: 0, // сколько самых новых сообщений пропущено (прокрутка назад)
         replyTo: null, // { id, body } — на какое сообщение отвечаем
-        note: '', // «Загружаю…», «Отправляю…» или текст ошибки; показывается внизу
+        note: '', // «Загружаю…», «Отправляю…» или текст ошибки
+        sheet: false, // открыто меню быстрых ответов
         busy: false,
         listening: false,
         kbd: false,
       }
 
-      // ---------- экран чатов ----------
-      const noteChatsW = label({ x: 100, y: 100, w: 280, h: 66, text: '', size: TYPE.caption, color: COLOR.textDim })
-      const chatList = createRowList({ x: 90, y: 170, w: 300, h: 146, onTap: (i) => openChat(i) })
-      const chatCtrl = [pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', size: TYPE.body, onTap: () => back() })]
+      // ---------- список чатов ----------
+      const noteChatsW = label({ x: 100, y: 108, w: 280, h: 66, text: '', size: TYPE.caption, color: COLOR.textDim })
+      const rowSlots = Array.from({ length: ROWS }, () => chatRowSlot())
 
       // ---------- лента чата ----------
       const bubbles = Array.from({ length: POOL_BUBBLES }, () => bubbleSlot())
       const cards = Array.from({ length: POOL_CARDS }, () => cardSlot())
-      const noteThreadW = label({ x: 100, y: 260, w: 280, h: 56, text: '', size: TYPE.caption, color: COLOR.textDim })
-      const quickW = QUICK.map((text, i) =>
-        pill({ x: QUICK_X[i], y: 260, w: QUICK_W[i], h: 56, text, size: TYPE.caption, onTap: () => send(text) })
-      )
-      const threadW = [] // нижний ряд и прокрутка: видны в ленте, когда клавиатура закрыта
+      const noteThreadW = label({ x: 100, y: 260, w: 280, h: 52, text: '', size: TYPE.caption, color: COLOR.textDim })
+
+      const mainW = [] // нижняя панель ленты: «🎤 Голос», «⌨ Текст»
       let voiceW = null
+      const quickW = QUICK.map((text, i) =>
+        panelButton({ x: QUICK_X[i], y: 260, w: QUICK_W[i], h: 52, text, onTap: () => send(text) })
+      )
+      const sheetW = [] // нижняя панель меню: «✕ Закрыть», «⌨ Своё…»
+
+      function bottomEdge() {
+        return S.note || S.sheet ? BOTTOM_SHORT : BOTTOM_FULL
+      }
 
       function titleText() {
         if (S.kbd) return 'Ответ'
@@ -75,39 +88,62 @@ Page(
 
       function renderAll() {
         const chats = S.screen === 'chats'
-        const main = S.screen === 'thread' && !S.kbd
-        setText(titleW, titleText())
+        const thread = S.screen === 'thread' && !S.kbd
+        const main = thread && !S.sheet
+        const sheetOn = thread && S.sheet
 
-        chatList.show(chats && !S.kbd)
-        setVisible(noteChatsW, chats && Boolean(S.note))
+        setText(titleWidget, titleText())
+
+        setVisible(noteChatsW, chats && !S.kbd && Boolean(S.note))
         setText(noteChatsW, S.note ? fitLines(S.note, 280, TYPE.caption, 3).join('\n') : '')
-        chatCtrl.forEach((w) => setVisible(w, chats && !S.kbd))
+        renderChats(chats && !S.kbd && !S.note)
 
-        setVisible(noteThreadW, main && Boolean(S.note))
+        setVisible(noteThreadW, thread && Boolean(S.note))
         setText(noteThreadW, S.note ? fitLines(S.note, 280, TYPE.caption, 2).join('\n') : '')
-        quickW.forEach((w) => setVisible(w, main && !S.note))
-        threadW.forEach((w) => setVisible(w, main))
+        mainW.forEach((w) => setVisible(w, main))
+        sheetW.forEach((w) => setVisible(w, sheetOn))
+        quickW.forEach((w) => setVisible(w, sheetOn && !S.note))
 
-        if (main) placeThread()
+        if (thread) placeThread()
         else {
           bubbles.forEach(hideBubble)
           cards.forEach(hideCard)
         }
       }
 
-      // Раскладка ленты: пузыри измеряются по тексту, карточки — фиксированы; всё снизу вверх.
+      // Карточки чатов: три видимых, сдвиг по listTop.
+      function renderChats(on) {
+        rowSlots.forEach((sl, k) => {
+          const i = S.listTop + k
+          const c = S.chats[i]
+          if (!on || !c) return hideChatRow(sl)
+          showChatRow(
+            sl,
+            { x: ROW.x, y: ROW.y0 + k * (ROW.h + ROW.gap), w: ROW.w, h: ROW.h },
+            {
+              letter: initialOf(c.title),
+              color: avatarColor(c.id),
+              name: fitOne(c.title, 216, 24),
+              snip: fitOne((c.unread ? c.unread + ' нов. · ' : '') + c.last, 216, TYPE.caption),
+              onTap: () => openChat(i),
+            }
+          )
+        })
+      }
+
+      // Раскладка ленты снизу вверх: пузыри меряются по тексту, карточки фиксированы.
       function placeThread() {
         const items = S.msgs.map((m) => {
           if (isCircleMedia(m)) return { mine: m.out, w: CARD.w, h: CARD.bodyH + BUBBLE.timeH, card: true, m }
-          const b = measureBubble(bodyOf(m), VIEW.maxW, { maxLines: 4 })
+          const b = measureBubble(bodyOf(m), THREAD_X.maxW, { maxLines: 4 })
           return { mine: m.out, w: b.w, h: b.bodyH + BUBBLE.timeH, card: false, m, lines: b.lines }
         })
         const { placed } = stackFromBottom(items, {
-          top: VIEW.top,
-          bottom: VIEW.bottom,
+          top: TOP,
+          bottom: bottomEdge(),
           skip: S.skip,
-          leftX: VIEW.leftX,
-          rightX: VIEW.rightX,
+          leftX: THREAD_X.leftX,
+          rightX: THREAD_X.rightX,
         })
         bubbles.forEach(hideBubble)
         cards.forEach(hideCard)
@@ -136,6 +172,7 @@ Page(
               lines: it.lines,
               time,
               accent: COLOR.telegram,
+              textOn: COLOR.ink,
               onTap: () => toggleReply(m),
             })
           }
@@ -162,12 +199,7 @@ Page(
           .then((res) => {
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
             S.chats = normalizeChats(res.chats)
-            chatList.setRows(
-              S.chats.map((c) => ({
-                title: fitOne(c.title, 268, TYPE.body),
-                snip: fitOne((c.unread ? c.unread + ' нов. · ' : '') + c.last, 268, TYPE.caption),
-              }))
-            )
+            S.listTop = 0
             S.note = S.chats.length ? '' : 'Чатов не найдено.'
             renderAll()
           })
@@ -181,6 +213,7 @@ Page(
         S.msgs = []
         S.skip = 0
         S.replyTo = null
+        S.sheet = false
         S.screen = 'thread'
         loadMessages()
       }
@@ -211,6 +244,7 @@ Page(
             S.busy = false
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
             S.replyTo = null
+            S.sheet = false
             loadMessages()
           })
           .catch((err) => {
@@ -219,7 +253,7 @@ Page(
           })
       }
 
-      // ---------- ввод: клавиатура и голос ----------
+      // ---------- ввод: клавиатура, меню быстрых ответов, голос ----------
 
       const kb = createKeyboard({
         onSubmit: (text) => {
@@ -232,6 +266,7 @@ Page(
 
       function openKbd(draft = '') {
         S.kbd = true
+        S.sheet = false
         renderAll()
         kb.open({ lang: 'ru', draft })
       }
@@ -242,18 +277,23 @@ Page(
         renderAll()
       }
 
+      function openSheet(on) {
+        S.sheet = on
+        renderAll()
+      }
+
       // Голос: первое нажатие включает системный ввод, второе забирает текст в поле для проверки (lib/voice.js).
       function toggleVoice() {
         if (S.busy) return
         if (!S.listening) {
           if (!startVoice()) return notice('Голосовой ввод недоступен (проверка E2c).')
           S.listening = true
-          setText(voiceW, 'Стоп')
+          setText(voiceW, '■ Стоп')
           return
         }
         const text = takeVoiceText()
         S.listening = false
-        setText(voiceW, 'Говорить')
+        setText(voiceW, '🎤 Голос')
         if (text) openKbd(text)
         else notice('Речь не распознана: поле пустое.')
       }
@@ -265,27 +305,50 @@ Page(
         S.replyTo = null
         S.skip = 0
         S.note = ''
+        S.sheet = false
         renderAll()
       }
 
-      function scroll(delta) {
-        S.skip = Math.max(0, Math.min(Math.max(0, S.msgs.length - 1), S.skip + delta))
-        renderAll()
+      // Свайп: в списке — прокрутка чатов; в ленте — к старым (вниз) и новым (вверх) сообщениям.
+      function swipeVertical(dir) {
+        if (S.kbd) return
+        if (S.screen === 'chats') {
+          const max = Math.max(0, S.chats.length - ROWS)
+          S.listTop = Math.max(0, Math.min(max, S.listTop + dir))
+          renderAll()
+        } else if (!S.sheet) {
+          S.skip = Math.max(0, Math.min(Math.max(0, S.msgs.length - 1), S.skip - dir))
+          renderAll()
+        }
       }
 
-      // ---------- нижний ряд ленты ----------
+      // Свайп вправо: из меню — закрыть меню, из ленты — назад к чатам.
+      function swipeRight() {
+        if (S.kbd) return
+        if (S.screen === 'thread' && S.sheet) openSheet(false)
+        else if (S.screen === 'thread') backToChats()
+      }
 
-      threadW.push(pill({ x: 84, y: 324, w: 56, h: 56, text: '←', size: TYPE.body, onTap: () => backToChats() }))
-      voiceW = pill({ x: 148, y: 324, w: 184, h: 56, text: 'Говорить', size: TYPE.body, accent: COLOR.telegram, onTap: toggleVoice })
-      threadW.push(voiceW)
-      threadW.push(pill({ x: 340, y: 324, w: 56, h: 56, text: 'Ввод', size: TYPE.caption, onTap: () => openKbd('') }))
-      threadW.push(pill({ x: 48, y: 144, w: 56, h: 56, text: '▲', size: TYPE.body, onTap: () => scroll(1) }))
-      threadW.push(pill({ x: 48, y: 200, w: 56, h: 56, text: '▼', size: TYPE.body, onTap: () => scroll(-1) }))
+      // ---------- нижние панели ----------
+
+      voiceW = panelButton({ x: 100, y: 324, w: 136, h: 52, text: '🎤 Голос', accent: COLOR.telegram, onTap: toggleVoice })
+      mainW.push(voiceW)
+      mainW.push(panelButton({ x: 244, y: 324, w: 136, h: 52, text: '⌨ Текст', outline: true, onTap: () => openSheet(true) }))
+
+      sheetW.push(panelButton({ x: 100, y: 324, w: 136, h: 52, text: '✕ Закрыть', outline: true, onTap: () => openSheet(false) }))
+      sheetW.push(panelButton({ x: 244, y: 324, w: 136, h: 52, text: '⌨ Своё…', accent: COLOR.telegram, onTap: () => openKbd('') }))
+
+      onSwipe({
+        up: () => swipeVertical(1),
+        down: () => swipeVertical(-1),
+        right: () => swipeRight(),
+      })
 
       renderAll()
       loadChats()
     },
     onDestroy() {
+      offSwipe()
       if (stopStatus) stopStatus()
       stopStatus = null
     },

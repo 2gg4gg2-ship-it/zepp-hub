@@ -193,3 +193,54 @@ test('typeConfig: по строке на диапазон, активная ст
   assert.deepEqual(typeConfig(0, 0), [])
   assert.ok(typeConfig(2).every((c) => c.type_id === ROW.NORMAL))
 })
+
+// ---- полировка: панель, строки чатов, аватары, отступы ----
+import { avatarColor, initialOf } from './lib/tg.js'
+import { rectInSafe as inSafe } from './lib/theme.js'
+
+test('avatarColor: детерминирован и берётся из палитры', () => {
+  const palette = ['#E17076', '#7BC862', '#E5CA77', '#65AADD', '#A695E7', '#EE7AAE', '#6EC9CB']
+  assert.ok(palette.includes(avatarColor('42')))
+  assert.equal(avatarColor('42'), avatarColor('42'))
+})
+
+test('initialOf: первая буква заглавная, пустое имя — «?»', () => {
+  assert.equal(initialOf('анна'), 'А')
+  assert.equal(initialOf('  Work '), 'W')
+  assert.equal(initialOf(''), '?')
+})
+
+test('панель: две симметричные кнопки 136×52 внутри безопасной зоны и центрированы', () => {
+  const left = { x: 100, y: 324, w: 136, h: 52 }
+  const right = { x: 244, y: 324, w: 136, h: 52 }
+  assert.ok(inSafe(left.x, left.y, left.w, left.h))
+  assert.ok(inSafe(right.x, right.y, right.w, right.h))
+  assert.equal(left.x - 0, 480 - (right.x + right.w)) // отступы слева и справа равны (100 и 100)
+  assert.equal(right.x - (left.x + left.w), 8) // зазор 8 px
+})
+
+test('строки чатов: три карточки 300×72 по y 108/188/268 целиком в безопасной зоне', () => {
+  for (let k = 0; k < 3; k++) {
+    const y = 108 + k * 80
+    assert.ok(inSafe(90, y, 300, 72), `строка ${k} вне зоны`)
+  }
+})
+
+test('пузыри ИИ-чата 80..400 (maxW 300) и ленты Telegram 100..380 — в безопасной зоне', () => {
+  const items = [
+    { mine: false, w: 300, h: 110 },
+    { mine: true, w: 300, h: 80 },
+    { mine: false, w: 240, h: 60 },
+  ]
+  for (const p of stackFromBottom(items, { top: 100, bottom: 312, leftX: 80, rightX: 400 }).placed) {
+    assert.ok(inSafe(p.x, p.y, p.w, p.h), JSON.stringify(p))
+  }
+  for (const p of stackFromBottom(items, { top: 100, bottom: 312, leftX: 100, rightX: 380 }).placed) {
+    assert.ok(inSafe(p.x, p.y, p.w, p.h), JSON.stringify(p))
+  }
+})
+
+test('отступы пузыря: 16 px по горизонтали, 12 по вертикали', () => {
+  assert.equal(BUBBLE.padX, 16)
+  assert.equal(BUBBLE.padY, 12)
+})

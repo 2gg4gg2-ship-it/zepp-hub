@@ -1,25 +1,26 @@
 import { BasePage } from '@zeppos/zml/base-page'
-import { back } from '@zos/router'
-import { background, statusBar, title, pill, bubbleSlot, showBubble, hideBubble } from '../lib/components.js'
+import { background, statusBar, title, panelButton, bubbleSlot, showBubble, hideBubble } from '../lib/components.js'
 import { createKeyboard } from '../lib/keyboard.js'
 import { startVoice, takeVoiceText } from '../lib/voice.js'
 import { measureBubble, stackFromBottom } from '../lib/bubble.js'
+import { onSwipe, offSwipe } from '../lib/gesture.js'
 import { errText, setVisible, setText } from '../lib/ui.js'
-import { COLOR, TYPE } from '../lib/theme.js'
+import { COLOR } from '../lib/theme.js'
 
 // Модуль 1: ИИ-чат на круглом экране 480×480.
-// Диалог — пузыри: ответы ИИ слева (#14161B), мои вопросы справа (#8B7CFF). Внизу: назад, голос, клавиатура.
+// Диалог — пузыри: ответы ИИ слева (#14161B), мои вопросы справа (#6C5CE7, белый текст).
+// Внизу — две симметричные кнопки: «🎤 Голос» и «⌨ Текст». Назад — штатный свайп вправо.
+// Прокрутка истории — свайпом вверх/вниз (lib/gesture.js, E-UI). Кнопок ▲ / ▼ больше нет.
 // Запрос: AI_CHAT через Side Service -> Worker /ai/chat. История хранится, пока открыта страница.
-// Геометрия проверена тестами (tests/tg.test.mjs): каждый пузырь внутри безопасной зоны круга.
-// ⚠ Не проверено на часах: см. шапку lib/components.js (пулы, касание) и lib/voice.js (E2b).
+// ⚠ Не проверено на часах: жесты (E-UI), эмодзи в кнопках (E1), пулы пузырей (E-UI).
 
-const VIEW = { top: 100, bottom: 300, leftX: 90, rightX: 360, maxW: 270 }
-const POOL = 6 // пузырей одновременно в ленте (в зоне 200 px помещается не больше четырёх)
+const VIEW = { top: 100, bottom: 312, leftX: 80, rightX: 400, maxW: 300 }
+const POOL = 6 // пузырей одновременно в ленте
 const MAX_HISTORY = 6 // сколько прошлых реплик отправляем с новым вопросом
 const KEEP_HISTORY = 12 // сколько храним в памяти
-const HELLO = 'Нажмите «Говорить» или «Ввод» и задайте вопрос.'
+const HELLO = 'Нажмите «Голос» или «Текст» и задайте вопрос.'
 
-let stopStatus = null // остановка таймера строки статуса при уходе со страницы
+let stopStatus = null
 
 Page(
   BasePage({
@@ -30,7 +31,7 @@ Page(
       title('ИИ-чат')
 
       const S = {
-        turns: [{ role: 'assistant', text: HELLO }], // показ: { role: 'user'|'assistant', text }
+        turns: [{ role: 'assistant', text: HELLO }], // показ: { role, text }
         history: [], // отправка в Worker: { role, content }
         skip: 0, // сколько самых новых реплик пропущено (прокрутка назад)
         busy: false,
@@ -39,12 +40,12 @@ Page(
       }
 
       const slots = Array.from({ length: POOL }, () => bubbleSlot())
-      const ctrl = [] // кнопки основного экрана (прячутся на время клавиатуры)
+      const ctrl = [] // нижняя панель (прячется на время клавиатуры)
       let voiceBtn = null
 
       function render() {
         const items = S.turns.map((t) => {
-          const m = measureBubble(t.text, VIEW.maxW, { maxLines: 4 }) // 4 строки: два пузыря помещаются в ленту
+          const m = measureBubble(t.text, VIEW.maxW, { maxLines: 4 })
           return { mine: t.role === 'user', w: m.w, h: m.bodyH, lines: m.lines }
         })
         const { placed } = stackFromBottom(items, {
@@ -57,7 +58,12 @@ Page(
         slots.forEach((sl, i) => {
           const p = placed[i]
           if (S.kbd || !p) hideBubble(sl)
-          else showBubble(sl, { x: p.x, y: p.y, w: p.w, h: p.h }, { mine: p.item.mine, lines: p.item.lines, accent: COLOR.ai })
+          else
+            showBubble(
+              sl,
+              { x: p.x, y: p.y, w: p.w, h: p.h },
+              { mine: p.item.mine, lines: p.item.lines, accent: COLOR.aiMine, textOn: COLOR.text }
+            )
         })
         ctrl.forEach((w) => setVisible(w, !S.kbd))
       }
@@ -122,12 +128,12 @@ Page(
         if (!S.listening) {
           if (!startVoice()) return note('Голосовой ввод недоступен (проверка E2c).')
           S.listening = true
-          setText(voiceBtn, 'Стоп')
+          setText(voiceBtn, '■ Стоп')
           return
         }
         const text = takeVoiceText()
         S.listening = false
-        setText(voiceBtn, 'Говорить')
+        setText(voiceBtn, '🎤 Голос')
         if (text) send(text)
         else note('Речь не распознана: поле пустое.')
       }
@@ -141,16 +147,20 @@ Page(
         onCancel: () => closeKbd(),
       })
 
-      ctrl.push(pill({ x: 84, y: 324, w: 56, h: 56, text: '←', size: TYPE.body, onTap: () => back() }))
-      voiceBtn = pill({ x: 148, y: 324, w: 184, h: 56, text: 'Говорить', size: TYPE.body, accent: COLOR.ai, onTap: toggleVoice })
+      voiceBtn = panelButton({ x: 100, y: 324, w: 136, h: 52, text: '🎤 Голос', accent: COLOR.ai, onTap: toggleVoice })
       ctrl.push(voiceBtn)
-      ctrl.push(pill({ x: 340, y: 324, w: 56, h: 56, text: 'Ввод', size: TYPE.caption, onTap: openKbd }))
-      ctrl.push(pill({ x: 380, y: 160, w: 56, h: 56, text: '▲', size: TYPE.body, onTap: () => scroll(1) }))
-      ctrl.push(pill({ x: 380, y: 220, w: 56, h: 56, text: '▼', size: TYPE.body, onTap: () => scroll(-1) }))
+      ctrl.push(panelButton({ x: 244, y: 324, w: 136, h: 52, text: '⌨ Текст', outline: true, onTap: openKbd }))
+
+      // Свайп вверх — к новым репликам, вниз — к старым.
+      onSwipe({
+        up: () => scroll(-1),
+        down: () => scroll(1),
+      })
 
       render()
     },
     onDestroy() {
+      offSwipe()
       if (stopStatus) stopStatus()
       stopStatus = null
     },

@@ -72,7 +72,7 @@ function cleanHistory(raw) {
 // Контракт эндпоинтов (сверить со скриптом моста):
 //   GET  /chats                         -> [{ id, title, unread, last }] или { chats: [...] }
 //   GET  /messages?chat_id=ID&limit=N      -> [{ id, out, date, kind, text, duration, transcript }] или { messages: [...] }
-//   POST /send  { chat, text, reply_to } -> { ok: true, id }
+//   POST /send  { chat_id, text, reply_to } -> { ok: true, id }
 // ⚠ Блокер E11: Side Service может не открыть http://127.0.0.1 (документация не описывает localhost).
 // Тогда на часах появится текст ошибки «Мост Termux: …», это и есть результат теста.
 const TG_BRIDGE = 'http://127.0.0.1:8765'
@@ -211,7 +211,7 @@ AppSideService(
         if (!chat) return res(null, { ok: false, error: 'не выбран чат' })
         if (!text) return res(null, { ok: false, error: 'пустое сообщение' })
         const replyTo = params.reply_to === null || params.reply_to === undefined ? null : Number(params.reply_to) || null
-        bridge('POST', '/send', { chat, text, reply_to: replyTo })
+        bridge('POST', '/send', { chat_id: chat, text, reply_to: replyTo })
           .then((data) => res(null, { ok: true, id: data.id === undefined ? null : data.id }))
           .catch((err) => res(tgFail(err)))
         return
