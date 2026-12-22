@@ -6,6 +6,7 @@ import { clipOut } from '../lib/device.js'
 // Side Service runs on the iPhone-equivalent phone (here: iQOO, inside the Zepp App).
 // It is the only place with internet access, so every Worker call goes through here.
 const MAX_ECHO = 65536
+const WORKER_TIMEOUT_MS = 30000 // Worker ждём не дольше 30 с (кнопки «Отмена» на экранах ожидания пока нет)
 const MAX_HISTORY = 6
 const MAX_MSG = 2000
 
@@ -31,16 +32,24 @@ function workerConfig() {
 
 // Some phone models return res.body as a string, others as an object.
 function parseBody(res) {
-  return typeof res.body === 'string' ? JSON.parse(res.body) : res.body
+  if (typeof res.body !== 'string') return res.body
+  try {
+    return JSON.parse(res.body)
+  } catch (e) {
+    throw new Error('Worker вернул не JSON: ' + res.body.slice(0, 80))
+  }
 }
 
 async function workerGet(path) {
   const cfg = workerConfig()
-  const res = await fetch({
-    url: cfg.base + path,
-    method: 'GET',
-    headers: { Authorization: 'Bearer ' + cfg.token },
-  })
+  const res = await withTimeout(
+    fetch({
+      url: cfg.base + path,
+      method: 'GET',
+      headers: { Authorization: 'Bearer ' + cfg.token },
+    }),
+    WORKER_TIMEOUT_MS
+  )
   return parseBody(res)
 }
 
@@ -48,15 +57,18 @@ async function workerGet(path) {
 // method POST. Check it with the AI_CHAT test on the watch (E-AI).
 async function workerPost(path, payload) {
   const cfg = workerConfig()
-  const res = await fetch({
-    url: cfg.base + path,
-    method: 'POST',
-    headers: {
-      Authorization: 'Bearer ' + cfg.token,
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify(payload),
-  })
+  const res = await withTimeout(
+    fetch({
+      url: cfg.base + path,
+      method: 'POST',
+      headers: {
+        Authorization: 'Bearer ' + cfg.token,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    }),
+    WORKER_TIMEOUT_MS
+  )
   return parseBody(res)
 }
 

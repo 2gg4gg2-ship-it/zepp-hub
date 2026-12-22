@@ -45,9 +45,9 @@ test('названия и подписи помещаются в строку к
   }
 })
 
-test('иконка каждой строки есть в assets/icons/ (белый PNG 28 px)', () => {
+test('иконка каждой строки есть в assets/default.r/icons/ (белый PNG 28 px)', () => {
   for (const c of CATALOG) {
-    assert.ok(existsSync(join(ROOT, 'assets', 'icons', c.icon + '-w28.png')), c.icon)
+    assert.ok(existsSync(join(ROOT, 'assets', 'default.r', 'icons', c.icon + '-w28.png')), c.icon)
     assert.equal(catalogIconPath(c.icon), 'icons/' + c.icon + '-w28.png')
   }
 })

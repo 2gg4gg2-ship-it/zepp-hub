@@ -70,10 +70,10 @@ function iconNamesInCode() {
   return [...names]
 }
 
-test('каждая иконка из кода лежит в assets/icons/ в нужных размерах', () => {
+test('каждая иконка из кода лежит в assets/default.r/icons/ в нужных размерах', () => {
   const names = iconNamesInCode()
   assert.ok(names.length >= 8, 'ожидаем набор иконок кнопок, нашли: ' + names.join(', '))
-  const dir = join(ROOT, 'assets', 'icons')
+  const dir = join(ROOT, 'assets', 'default.r', 'icons')
   for (const n of names) {
     for (const f of [`${n}-w24.png`, `${n}-w28.png`]) {
       assert.ok(existsSync(join(dir, f)), `нет файла ${f}`)
@@ -82,7 +82,7 @@ test('каждая иконка из кода лежит в assets/icons/ в н�
 })
 
 test('PNG-иконки кнопок — 24 и 28 px (заголовок IHDR)', () => {
-  const dir = join(ROOT, 'assets', 'icons')
+  const dir = join(ROOT, 'assets', 'default.r', 'icons')
   for (const f of readdirSync(dir).filter((x) => /-(w24|w28|k28)\.png$|play-tg28\.png$/.test(x))) {
     const b = readFileSync(join(dir, f))
     assert.equal(b.slice(1, 4).toString('ascii'), 'PNG', f)

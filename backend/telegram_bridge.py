@@ -277,7 +277,7 @@ def msg_text(m):
     if kind in PLAYABLE:
         return ""
     if kind is not None:
-        return "[медиа]"
+        return ""  # медиа без подписи: текст пустой, метку ставят часы по kind
     if getattr(m, "action", None):
         return "[служебное сообщение]"
     return ""

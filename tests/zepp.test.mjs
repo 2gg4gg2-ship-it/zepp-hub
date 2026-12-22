@@ -115,7 +115,7 @@ test('служебные и нижние клавиши не меньше 40×48
       const s = K.layoutFor(kb)
       for (let i = K.LETTER_SLOTS; i < K.POOL; i++) {
         if (!s[i]) continue
-        assert.ok(s[i].w >= 40 && s[i].h >= 48, `слот ${i} ${s[i].label}: ${s[i].w}крестик${s[i].h}`)
+        assert.ok(s[i].w >= 40 && s[i].h >= 48, `слот ${i} ${s[i].label}: ${s[i].w}×${s[i].h}`)
       }
     }
   }

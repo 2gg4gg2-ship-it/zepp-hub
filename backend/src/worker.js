@@ -16,6 +16,7 @@
 //   AI -> Workers AI, declared in wrangler.toml as [ai] binding = "AI"
 
 import { OPEN_METEO_URL, NBU_URL, DIGEST_SYSTEM, weatherFromOpenMeteo, ratesFromNbu, factsText, plainLines, parseAiLines } from './digest.js'
+import { isOgg, parseZeppFrames, zeppFramesToOgg, fromBase64, toBase64 } from './ogg.js'
 
 // Не проверено на часах: точная модель и формат входа Whisper на Workers AI.
 // Stage-0 check E6 decides whether OPUS (base64) is accepted or WAV is needed.
@@ -122,9 +123,11 @@ const AI_SYSTEM =
 const MAX_MSG = 2000
 const MAX_HISTORY = 6
 const MAX_TOKENS = 500 // reasoning-модели тратят часть лимита на рассуждения, поэтому с запасом
-const PER_PROVIDER_MS = 12000 // таймаут одного провайдера
+const PER_PROVIDER_MS = 6500 // таймаут одного провайдера: четыре по 6,5 с укладываются в общий бюджет 25 с
 const CHAIN_BUDGET_MS = 25000 // общий бюджет на всю цепочку, чтобы часы не ждали вечно
 const PROBE_MS = 10000
+// Порядок провайдеров для сводки (/digest). Выбирать по скорости из /ai/providers?check=1.
+const DIGEST_ORDER = ['nvidia', 'orcarouter', 'tokenharbor', 'bazaarlink']
 
 // Конфиг провайдера или null, если его ключ не задан.
 function providerConfig(env, p) {
@@ -159,6 +162,7 @@ function cleanHistory(raw) {
 function cleanReply(raw) {
   return String(raw || '')
     .replace(/<think>[\s\S]*?<\/think>/gi, '')
+    .replace(/<think>[\s\S]*$/i, '') // незакрытый <think>: всё после него — рассуждения, на часы не отдаём
     .trim()
 }
 
@@ -201,8 +205,9 @@ async function callChat(cfg, messages, { timeoutMs, maxTokens, system = AI_SYSTE
 
 // Идём по цепочке. Ошибка любого провайдера (HTTP, таймаут, пустой ответ) = переход к следующему.
 // Возвращает { ok, reply, provider } или { ok: false, error, attempts }. HTTP-ответа не формирует.
-async function aiReply(env, messages, { system = AI_SYSTEM, budgetMs = CHAIN_BUDGET_MS, perMs = PER_PROVIDER_MS } = {}) {
-  const list = PROVIDERS.map((p) => providerConfig(env, p)).filter(Boolean)
+async function aiReply(env, messages, { system = AI_SYSTEM, budgetMs = CHAIN_BUDGET_MS, perMs = PER_PROVIDER_MS, order = null } = {}) {
+  const ordered = order ? order.map((id) => PROVIDERS.find((p) => p.id === id)).filter(Boolean) : PROVIDERS
+  const list = ordered.map((p) => providerConfig(env, p)).filter(Boolean)
   if (list.length === 0) return { ok: false, error: 'no AI provider key is set', attempts: [] }
   const started = Date.now()
   const attempts = []
@@ -267,7 +272,7 @@ async function providerStatus(env, probe) {
 const WEB_UA = 'Mozilla/5.0 (compatible; ZeppHubReader/1.0; personal use)'
 const SEARCH_MAX = 5
 const MAX_QUERY = 200
-const MAX_HTML_BYTES = 300_000 // сырой HTML сверх этого не читаем: экономим CPU (на бесплатном плане лимит 10 мс)
+const MAX_HTML_BYTES = 150_000 // сырой HTML сверх этого не читаем: экономим CPU (на бесплатном плане лимит 10 мс)
 const MAX_TEXT_CHARS = 40_000
 const BLOCK_MAX = 360 // символов в одном «блоке» для часов
 const MAX_BLOCKS = 80
@@ -287,7 +292,7 @@ const NAMED_ENTITIES = {
   amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ',
   mdash: '—', ndash: '–', hellip: '…', laquo: '«', raquo: '»',
   copy: '©', reg: '®', rsquo: '’', lsquo: '‘', rdquo: '”', ldquo: '“',
-  bull: '•', middot: '·', times: 'крестик', euro: '€',
+  bull: '•', middot: '·', times: '×', euro: '€',
 }
 
 function decodeEntities(s) {
@@ -678,7 +683,23 @@ export default {
       if (body.audio.length > MAX_AUDIO_B64) {
         return json({ ok: false, error: 'audio too large' }, 413)
       }
-      const out = await env.AI.run(WHISPER_MODEL, { audio: body.audio })
+      // Кадры рекордера Zepp (длина + флаги + Opus) оборачиваем в Ogg/Opus; готовый Ogg пропускаем как есть.
+      let audio = body.audio
+      try {
+        const raw = fromBase64(body.audio)
+        if (!isOgg(raw)) {
+          const packets = parseZeppFrames(raw)
+          if (packets.length) audio = toBase64(zeppFramesToOgg(packets))
+        }
+      } catch (e) {
+        return json({ ok: false, error: 'bad_audio', detail: errorText(e) }, 400)
+      }
+      let out
+      try {
+        out = await env.AI.run(WHISPER_MODEL, { audio })
+      } catch (e) {
+        return json({ ok: false, error: 'stt_failed', detail: errorText(e) }, 502)
+      }
       return json({ ok: true, text: out && out.text !== undefined ? out.text : out })
     }
 
@@ -721,6 +742,7 @@ export default {
       const q = (url.searchParams.get('q') || '').trim().slice(0, MAX_QUERY)
       if (!q) return json({ ok: false, error: 'expected q' }, 400)
       const out = await webSearch(env, q)
+      if (!out.provider) return json({ ok: false, error: 'search_failed', attempts: out.attempts }, 502)
       return json({ ok: true, query: q, ...out })
     }
 
@@ -762,8 +784,9 @@ export default {
       if (weather || rates) {
         const ai = await aiReply(env, [{ role: 'user', content: factsText(weather, rates) }], {
           system: DIGEST_SYSTEM,
-          budgetMs: 6000,
-          perMs: 5000,
+          budgetMs: 11000,
+          perMs: 8000,
+          order: DIGEST_ORDER,
         })
         if (ai.ok) {
           lines = parseAiLines(ai.reply)

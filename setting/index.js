@@ -1,13 +1,11 @@
-// Settings App: runs inside the Zepp App on the phone.
-// Values are stored in settingsStorage under settingsKey and read by Side Service.
-// Secrets live only here (on the phone), never in the repository.
-// Unverified: Section(props, ...children) signature. If the build or the settings
-// screen fails, check the Settings App docs for the children format (record in E8).
+// Settings App: выполняется внутри Zepp App на телефоне.
+// Значения хранятся в settingsStorage под ключом settingsKey и читаются Side Service.
+// Секреты живут только здесь (на телефоне), в репозиторий не попадают.
+// Формат детей Section — массив (E8): если экран не открывается, проверить сигнатуру Section в документации.
 AppSettingsPage({
   state: {},
   build() {
-    return Section(
-      {},
+    return Section({}, [
       TextInput({
         label: 'Worker URL',
         settingsKey: 'workerUrl',
@@ -22,7 +20,7 @@ AppSettingsPage({
         label: 'Токен моста Termux',
         settingsKey: 'bridgeToken',
         placeholder: 'та же строка, что в скрипте моста (X-Bridge-Token)',
-      })
-    )
+      }),
+    ])
   },
 })

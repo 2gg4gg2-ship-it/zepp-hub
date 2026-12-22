@@ -72,7 +72,7 @@ Page(
       const quickW = QUICK.map((text, i) =>
         panelButton({ x: QUICK_X[i], y: 260, w: QUICK_W[i], h: 56, text, onTap: () => send(text) })
       )
-      const sheetW = [] // нижняя панель меню: «крестик Закрыть», «Своё…»
+      const sheetW = [] // нижняя панель меню: «Закрыть», «Написать»
 
       function bottomEdge() {
         return S.note || S.sheet ? BOTTOM_SHORT : BOTTOM_FULL
@@ -325,10 +325,18 @@ Page(
       }
 
       // Свайп вправо: из меню — закрыть меню, из ленты — назад к чатам.
+      // true = страница обработала свайп сама (вышла из чата или закрыла панель). В списке чатов — false: системный «назад».
       function swipeRight() {
-        if (S.kbd) return
-        if (S.screen === 'thread' && S.sheet) openSheet(false)
-        else if (S.screen === 'thread') backToChats()
+        if (S.kbd) return true
+        if (S.screen === 'thread' && S.sheet) {
+          openSheet(false)
+          return true
+        }
+        if (S.screen === 'thread') {
+          backToChats()
+          return true
+        }
+        return false
       }
 
       // ---------- нижние панели ----------

@@ -45,7 +45,7 @@ Page({
 
     createWidget(widget.BUTTON, {
       x: 150,
-      y: 420,
+      y: 380,
       w: 180,
       h: 44,
       radius: 22,

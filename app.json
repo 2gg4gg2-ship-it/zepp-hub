@@ -12,7 +12,9 @@
     "vender": "personal",
     "description": "Stage-0 test stand for the Zepp Hub (Amazfit Active Max)"
   },
-  "permissions": [],
+  "permissions": [
+    "device:os.mic"
+  ],
   "runtime": {
     "apiVersion": {
       "minVersion": "3.6",

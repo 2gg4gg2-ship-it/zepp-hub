@@ -1,11 +1,11 @@
 # Векторные иконки кнопок (Pillow, без эмодзи). Запуск: python3 tools/make_ui_icons.py
-# Каждую фигуру рисуем в 8крестик и уменьшаем LANCZOS: получается ровный антиалиасинг на прозрачном фоне.
-# Файлы: assets/icons/<имя>-w24.png, -w28.png (белые #F5F7FA), -k28.png (чёрные #000000), play-tg28.png (#1D8FE1).
+# Каждую фигуру рисуем в 8× и уменьшаем LANCZOS: получается ровный антиалиасинг на прозрачном фоне.
+# Файлы: assets/default.r/icons/<имя>-w24.png, -w28.png (белые #F5F7FA), -k28.png (чёрные #000000), play-tg28.png (#1D8FE1).
 import math, os
 from PIL import Image, ImageDraw
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-OUT = os.path.join(HERE, '..', 'assets', 'icons')
+OUT = os.path.join(HERE, '..', 'assets', 'default.r', 'icons')
 WHITE = (245, 247, 250, 255)
 BLACK = (0, 0, 0, 255)
 TG = (29, 143, 225, 255)
