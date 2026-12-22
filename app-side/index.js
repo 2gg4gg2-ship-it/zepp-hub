@@ -1,5 +1,7 @@
 import { BaseSideService } from '@zeppos/zml/base-side'
 import { normalizeChats, normalizeMessages, TG_LIMITS } from '../lib/tg.js'
+import { SUMMARY_SYSTEM, CHUNK_CHARS, joinParts, tidySummary } from '../lib/dictaphone.js'
+import { clipOut } from '../lib/device.js'
 
 // Side Service runs on the iPhone-equivalent phone (here: iQOO, inside the Zepp App).
 // It is the only place with internet access, so every Worker call goes through here.
@@ -110,14 +112,14 @@ function parseBridge(res) {
   return data
 }
 
-async function bridge(method, path, payload) {
+async function bridge(method, path, payload, timeoutMs = TG_TIMEOUT_MS) {
   const token = bridgeToken()
   const opts = { url: TG_BRIDGE + path, method, headers: { 'X-Bridge-Token': token } }
   if (payload !== undefined) {
     opts.headers['Content-Type'] = 'application/json'
     opts.body = JSON.stringify(payload)
   }
-  const res = await withTimeout(fetch(opts), TG_TIMEOUT_MS)
+  const res = await withTimeout(fetch(opts), timeoutMs)
   return parseBridge(res)
 }
 
@@ -125,6 +127,30 @@ async function bridge(method, path, payload) {
 function tgFail(err) {
   const msg = (err && err.message) || String(err)
   return 'Мост Termux: ' + msg + '. Запущен ли скрипт в Termux на порту 8765?'
+}
+
+let dictParts = []
+let dictExpected = 0
+// Карманный Shazam: свой буфер кусков (отдельно от диктофона).
+let shzParts = []
+let shzExpected = 0
+// Распознавание на мосте: короче таймаута часов (15 с). Мост сам отвечает через 12 с.
+const SHAZAM_TIMEOUT_MS = 13000
+
+// Понятный текст для часов по коду ошибки моста.
+function shazamFail(err) {
+  const code = String((err && err.message) || err)
+  const hints = {
+    shazamio_missing: 'Нет библиотеки shazamio. В Termux выполните: pip install shazamio',
+    ffmpeg_missing: 'В Termux нет ffmpeg. Выполните: pkg install ffmpeg',
+    shazam_timeout: 'Распознавание заняло слишком долго, попробуйте ещё раз',
+    shazam_failed: 'Shazam не ответил, попробуйте ещё раз',
+    convert_failed: 'Не удалось подготовить запись',
+    audio_required: 'Запись пустая',
+    bad_audio: 'Запись повреждена, повторите',
+    audio_too_long: 'Запись слишком длинная',
+  }
+  return hints[code] || tgFail(err)
 }
 
 AppSideService(
@@ -164,7 +190,11 @@ AppSideService(
         if (!message.trim()) {
           return res(null, { ok: false, error: 'пустое сообщение' })
         }
-        workerPost('/ai/chat', { message, history: cleanHistory(params.history) })
+        // system необязателен: квест передаёт свой промпт, чат — обычный.
+        const system = typeof params.system === 'string' && params.system.trim() ? params.system.slice(0, 1500) : null
+        const payload = { message, history: cleanHistory(params.history) }
+        if (system) payload.system = system
+        workerPost('/ai/chat', payload)
           .then((body) => res(null, body))
           .catch((err) => res(String((err && err.message) || err)))
         return
@@ -211,11 +241,127 @@ AppSideService(
         if (!chat) return res(null, { ok: false, error: 'не выбран чат' })
         if (!text) return res(null, { ok: false, error: 'пустое сообщение' })
         const replyTo = params.reply_to === null || params.reply_to === undefined ? null : Number(params.reply_to) || null
-        bridge('POST', '/send', { chat_id: chat, text, reply_to_msg_id: replyTo })
+        // Мост принимает целый id чата или "me" (Избранное). Строка из /chats превращается в число.
+        const chatId = chat === 'me' ? 'me' : /^-?\d+$/.test(chat) ? Number(chat) : null
+        if (chatId === null) return res(null, { ok: false, error: 'неверный чат' })
+        bridge('POST', '/send', { chat_id: chatId, text, reply_to_msg_id: replyTo })
           .then((data) => res(null, { ok: true, id: data.id === undefined ? null : data.id }))
           .catch((err) => res(tgFail(err)))
         return
       }
+      // ---------- Модуль 4, утилита 1: диктофон (кусками, потому что BLE ≤ 8 КБ на сообщение) ----------
+      if (method === 'DICT_START') {
+        dictParts = []
+        dictExpected = Math.min(60, Math.max(1, parseInt(params.n, 10) || 0))
+        return res(null, { ok: dictExpected > 0, expected: dictExpected })
+      }
+      if (method === 'DICT_CHUNK') {
+        const i = parseInt(params.i, 10)
+        const data = typeof params.data === 'string' ? params.data : ''
+        if (!(i >= 0 && i < dictExpected) || data.length === 0 || data.length > CHUNK_CHARS + 64) {
+          return res(null, { ok: false, error: 'плохой кусок записи' })
+        }
+        dictParts[i] = data
+        return res(null, { ok: true, i })
+      }
+      if (method === 'DICT_STT') {
+        // Склеиваем куски и отправляем в Worker /stt (Whisper). Куски очищаем в любом случае.
+        let audio
+        try {
+          audio = joinParts(Array.from({ length: dictExpected }, (_, k) => dictParts[k]), dictExpected)
+        } catch (err) {
+          dictParts = []
+          return res(null, { ok: false, error: String(err.message || err) })
+        }
+        dictParts = []
+        workerPost('/stt', { audio })
+          .then((body) => {
+            if (!body || !body.ok) throw new Error((body && body.error) || 'нет ответа /stt')
+            res(null, { ok: true, text: String(body.text || '').trim() })
+          })
+          .catch((err) => res(String((err && err.message) || err)))
+        return
+      }
+      if (method === 'DICT_SUMMARY') {
+        // Конспект: расшифровка -> Worker /ai/chat с системным промптом (4 провайдера с запасными).
+        const text = String(params.text || '').trim().slice(0, 2000)
+        if (!text) return res(null, { ok: false, error: 'пустая расшифровка' })
+        workerPost('/ai/chat', { message: text, history: [], system: SUMMARY_SYSTEM })
+          .then((body) => {
+            if (!body || !body.ok) throw new Error((body && body.error) || 'нет ответа ИИ')
+            res(null, { ok: true, summary: tidySummary(body.reply) })
+          })
+          .catch((err) => res(String((err && err.message) || err)))
+        return
+      }
+
+      // ---------- Модуль 4, утилита 4: Карманный Shazam (фрагмент звука -> мост -> shazamio) ----------
+      if (method === 'SHZ_START') {
+        shzParts = []
+        shzExpected = Math.min(40, Math.max(1, parseInt(params.n, 10) || 0))
+        return res(null, { ok: shzExpected > 0, expected: shzExpected })
+      }
+      if (method === 'SHZ_CHUNK') {
+        const i = parseInt(params.i, 10)
+        const data = typeof params.data === 'string' ? params.data : ''
+        if (!(i >= 0 && i < shzExpected) || data.length === 0 || data.length > CHUNK_CHARS + 64) {
+          return res(null, { ok: false, error: 'плохой кусок записи' })
+        }
+        shzParts[i] = data
+        return res(null, { ok: true, i })
+      }
+      if (method === 'SHZ_RECOGNIZE') {
+        // Склеиваем куски и отправляем на мост. Куски очищаем в любом случае.
+        let audio
+        try {
+          audio = joinParts(Array.from({ length: shzExpected }, (_, k) => shzParts[k]), shzExpected)
+        } catch (err) {
+          shzParts = []
+          return res(null, { ok: false, error: String(err.message || err) })
+        }
+        shzParts = []
+        bridge('POST', '/device/shazam', { audio }, SHAZAM_TIMEOUT_MS)
+          .then((data) => res(null, data))
+          .catch((err) => res(shazamFail(err)))
+        return
+      }
+
+      // ---------- Модуль 4, утилита 2: пульт iQOO (Termux:API через мост) ----------
+      if (method === 'DEV_STATUS') {
+        bridge('GET', '/device/status')
+          .then((data) => res(null, data))
+          .catch((err) => res(tgFail(err)))
+        return
+      }
+      if (method === 'DEV_CLIP_GET') {
+        bridge('GET', '/device/clipboard')
+          .then((data) => res(null, data))
+          .catch((err) => res(tgFail(err)))
+        return
+      }
+      if (method === 'DEV_CLIP_SET') {
+        const text = clipOut(params.text)
+        if (!text) return res(null, { ok: false, error: 'пустой текст' })
+        bridge('POST', '/device/clipboard', { text })
+          .then((data) => res(null, data))
+          .catch((err) => res(tgFail(err)))
+        return
+      }
+      if (method === 'DEV_TORCH') {
+        bridge('POST', '/device/torch', { on: params.on === true })
+          .then((data) => res(null, data))
+          .catch((err) => res(tgFail(err)))
+        return
+      }
+
+      // ---------- Модуль 4, утилита 3: утренняя сводка (Worker /digest) ----------
+      if (method === 'DIGEST') {
+        workerGet('/digest')
+          .then((body) => res(null, body))
+          .catch((err) => res(String((err && err.message) || err)))
+        return
+      }
+
       res('unknown method: ' + method)
     },
     onCall() {},

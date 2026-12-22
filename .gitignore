@@ -21,3 +21,7 @@ backend/.dev.vars
 Thumbs.db
 .vscode/
 .idea/
+
+# Копии модулей для тестов (создаёт tests/run.sh)
+tests/lib/
+__pycache__/

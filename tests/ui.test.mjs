@@ -94,27 +94,65 @@ test('PNG-иконки кнопок — 24 и 28 px (заголовок IHDR)', 
   }
 })
 
-// Координаты кнопок-таблеток с подписью/иконкой внизу экрана. Берём pill(...) и panelButton(...) из страниц.
-test('кнопки на страницах с иконками и подписями целиком в безопасной зоне и не меньше TAP_MIN', () => {
-  const pages = ['chat.js', 'telegram.js', 'browser.js'].map((f) => join(ROOT, 'page', f))
+// Координаты кнопок-таблеток на всех страницах: pill(...) и panelButton(...) могут занимать несколько строк.
+function buttonCalls(text) {
+  const calls = []
+  for (const m of text.matchAll(/(?:pill|panelButton)\(\{([\s\S]*?)\}\)/g)) {
+    const body = m[1]
+    const get = (k) => {
+      const v = body.match(new RegExp('\\b' + k + ':\\s*(\\d+)'))
+      return v ? Number(v[1]) : null
+    }
+    calls.push({ x: get('x'), y: get('y'), w: get('w'), h: get('h') })
+  }
+  return calls
+}
+
+test('кнопки на всех страницах целиком в безопасной зоне и не меньше TAP_MIN', () => {
+  const pages = readdirSync(join(ROOT, 'page')).filter((f) => f.endsWith('.js'))
   let checked = 0
   for (const f of pages) {
-    const t = readFileSync(f, 'utf8')
-    for (const line of t.split('\n')) {
-      if (!/(pill|panelButton)\(\{/.test(line)) continue
-      const m = line.match(/x:\s*(\d+),\s*y:\s*(\d+),\s*w:\s*(\d+),\s*h:\s*(\d+)/)
-      if (!m) continue
-      const [x, y, w, h] = m.slice(1).map(Number)
+    const path = join(ROOT, 'page', f)
+    for (const c of buttonCalls(readFileSync(path, 'utf8'))) {
+      if ([c.x, c.y, c.w, c.h].includes(null)) continue // кнопка с вычисляемыми координатами
       checked++
-      assert.ok(rectInSafe(x, y, w, h), `${relative(ROOT, f)}: кнопка вне безопасной зоны: ${x},${y},${w},${h}`)
-      assert.ok(h >= TAP_MIN, `${relative(ROOT, f)}: кнопка ниже TAP_MIN (${TAP_MIN}): ${h}`)
+      assert.ok(rectInSafe(c.x, c.y, c.w, c.h), `page/${f}: кнопка вне безопасной зоны: ${c.x},${c.y},${c.w},${c.h}`)
+      assert.ok(c.h >= TAP_MIN, `page/${f}: кнопка ниже TAP_MIN (${TAP_MIN}): ${c.h}`)
     }
   }
-  assert.ok(checked >= 8, 'проверили слишком мало кнопок: ' + checked)
+  assert.ok(checked >= 20, 'проверили слишком мало кнопок: ' + checked)
+})
+
+test('плитки главного меню: круг целиком внутри безопасной зоны', () => {
+  const t = readFileSync(join(ROOT, 'page', 'index.js'), 'utf8')
+  const R = Number(t.match(/const R = (\d+)/)?.[1])
+  assert.ok(R > 0, 'не нашли радиус плитки R')
+  const centres = [...t.matchAll(/cx:\s*(\d+),\s*cy:\s*(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])])
+  assert.ok(centres.length >= 4, 'плиток меньше четырёх: ' + centres.length)
+  for (const [cx, cy] of centres) {
+    // Все точки круга (края по диагонали) в пределах SAFE_R от центра экрана.
+    for (const a of [0, 45, 90, 135, 180, 225, 270, 315]) {
+      const px = cx + R * Math.cos((a * Math.PI) / 180)
+      const py = cy + R * Math.sin((a * Math.PI) / 180)
+      assert.ok(rectInSafe(px, py, 0, 0), `плитка ${cx},${cy} r=${R} выходит за круг экрана`)
+    }
+  }
 })
 
 test('иконка кнопки с подписью помещается: ширина подписи не меньше 60 px у панельных кнопок 136 px', () => {
   // 136 − отступ 14 − иконка 24 − зазор 8 − правый отступ 14 = 76 px под подпись (самая длинная — «Голос»).
   const textBox = 136 - 14 - 24 - 8 - 14
   assert.ok(textBox >= 60, 'подпись не влезает: ' + textBox)
+})
+
+// Список текста не должен перекрывать подпись под ним (диктофон: подпись на y 292, сводка: на y 292).
+test('на экранах со списком подпись стоит ниже списка', () => {
+  for (const f of ['dictaphone.js', 'digest.js']) {
+    const t = readFileSync(join(ROOT, 'page', f), 'utf8')
+    const list = t.match(/createTextList\(\{\s*x:\s*(\d+),\s*y:\s*(\d+),\s*w:\s*\d+,\s*h:\s*(\d+)/)
+    const caption = t.match(/label\(\{\s*x:\s*90,\s*y:\s*(\d+),\s*w:\s*300,\s*h:\s*\d+,\s*text: '',\s*size: TYPE\.caption/)
+    assert.ok(list && caption, f + ': не нашли список или подпись')
+    const bottom = Number(list[2]) + Number(list[3])
+    assert.ok(bottom <= Number(caption[1]), `${f}: список до y=${bottom} перекрывает подпись на y=${caption[1]}`)
+  }
 })

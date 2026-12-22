@@ -31,6 +31,15 @@ Cloudflare Worker (/stt) по адресу и с токеном из config.json
        Только voice и video_note, не длиннее 300 с. Расшифровка через Worker /stt.
        Повторный вызов берёт текст из кэша (cached: true).
 
+Устройство (Termux:API, нужен пакет termux-api; без него ответ 503 termux_api_missing):
+  GET  /device/status         -> {ok, percent, status, plugged}      (termux-battery-status)
+  GET  /device/clipboard      -> {ok, text}                          (termux-clipboard-get)
+  POST /device/clipboard      {"text": "..."} -> {ok, length}        (termux-clipboard-set, текст через stdin)
+  POST /device/torch          {"on": true|false} -> {ok, on}         (termux-torch on|off)
+  POST /device/shazam         {"audio": base64 OGG/Opus} -> {ok, found, title, artist} (shazamio)
+  Ни один из них не вызывается сам: только по запросу с часов.
+  chat_id "me" в /send — «Избранное» (Saved Messages).
+
 Ошибки: {"ok": false, "error": "код", ...}. Коды: bad_token/401, chat_not_found/404,
 no_media/404, not_voice/400, too_long/413, too_big/413, ffmpeg_missing/503,
 worker_not_configured/503, stt_failed/502, convert_failed/502, telegram_rpc/502, flood_wait/429.
@@ -56,6 +65,7 @@ import os
 import secrets
 import shutil
 import sys
+import tempfile
 import urllib.error
 import urllib.request
 from collections import OrderedDict
@@ -518,7 +528,8 @@ async def send(request):
     text = body.get("text")
     reply_to = body.get("reply_to_msg_id")
 
-    if not isinstance(chat_id, int):
+    # "me" — Избранное (Saved Messages). Остальные чаты — целый id из /chats.
+    if chat_id != "me" and not isinstance(chat_id, int):
         raise BridgeError(400, "chat_id_required")
     if not isinstance(text, str) or not text.strip():
         raise BridgeError(400, "text_required")
@@ -574,6 +585,166 @@ async def media_transcribe(request):
     })
 
 
+# ---------- устройство: Termux:API (буфер обмена, заряд, фонарик) ----------
+# Команды запускаются без оболочки (create_subprocess_exec): текст из запроса в аргументы не попадает.
+# Текст буфера идёт через stdin. Без пакета termux-api мост отвечает 503, а не падает.
+
+DEVICE_TIMEOUT_S = 10
+CLIP_MAX = 2000
+TERMUX_API_HINT = "pkg install termux-api, и установите приложение Termux:API"
+
+
+def termux_bin(name):
+    path = shutil.which(name)
+    if path is None:
+        raise BridgeError(503, "termux_api_missing", hint=TERMUX_API_HINT, command=name)
+    return path
+
+
+async def run_termux(name, args=(), stdin_text=None):
+    exe = termux_bin(name)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            exe,
+            *args,
+            stdin=asyncio.subprocess.PIPE if stdin_text is not None else asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+    except OSError:
+        raise BridgeError(503, "termux_api_failed", command=name)
+    data = stdin_text.encode("utf-8") if stdin_text is not None else None
+    try:
+        out, _err = await asyncio.wait_for(proc.communicate(data), timeout=DEVICE_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        proc.kill()
+        raise BridgeError(504, "device_timeout", command=name)
+    if proc.returncode != 0:
+        log.warning("Termux:API %s вернул код %s", name, proc.returncode)
+        raise BridgeError(502, "termux_api_failed", command=name, exit_code=proc.returncode)
+    return out.decode("utf-8", "replace")
+
+
+def plugged_flag(value):
+    # Termux отдаёт строкой: "UNPLUGGED", "AC", "USB", "WIRELESS". Строка "UNPLUGGED" не должна давать True.
+    if isinstance(value, str):
+        return value.strip().upper() not in ("", "UNPLUGGED", "FALSE", "NO", "0")
+    return bool(value)
+
+
+async def device_status(request):
+    raw = await run_termux("termux-battery-status")
+    try:
+        data = json.loads(raw)
+        percent = int(data["percentage"])
+    except (ValueError, KeyError, TypeError):
+        raise BridgeError(502, "termux_api_bad_output", command="termux-battery-status")
+    return web.json_response({
+        "ok": True,
+        "percent": percent,
+        "status": str(data.get("status", "")),
+        "plugged": plugged_flag(data.get("plugged", False)),
+    })
+
+
+async def device_clipboard_get(request):
+    raw = await run_termux("termux-clipboard-get")
+    return web.json_response({"ok": True, "text": raw.rstrip("\n")[:CLIP_MAX]})
+
+
+async def device_clipboard_set(request):
+    body = await json_body(request)
+    text = body.get("text")
+    if not isinstance(text, str) or not text.strip():
+        raise BridgeError(400, "text_required")
+    if len(text) > CLIP_MAX:
+        raise BridgeError(413, "text_too_long", max=CLIP_MAX)
+    await run_termux("termux-clipboard-set", stdin_text=text)
+    return web.json_response({"ok": True, "length": len(text)})
+
+
+async def device_torch(request):
+    body = await json_body(request)
+    on = body.get("on")
+    if not isinstance(on, bool):
+        raise BridgeError(400, "on_required")
+    await run_termux("termux-torch", ["on" if on else "off"])
+    return web.json_response({"ok": True, "on": on})
+
+
+# ---------- Карманный Shazam: распознавание фрагмента звука (shazamio) ----------
+# Часы пишут короткий фрагмент (OGG/Opus), мост переводит его в WAV 16 kHz моно через ffmpeg,
+# кладёт во временную папку, распознаёт и удаляет файл. Аудио на диск дольше запроса не остаётся.
+SHAZAM_MAX_B64 = 600_000  # base64: около 450 KB Opus, больше 6 секунд не нужно
+SHAZAM_TIMEOUT_S = 60
+SHAZAM_HINT = "pip install shazamio (в Termux нужен Python, потом перезапустите мост)"
+WAV_ARGS = [
+    "-hide_banner", "-loglevel", "error",
+    "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
+    "-f", "wav", "pipe:1",
+]
+
+
+async def to_wav16k(data):
+    """Аудио любого формата -> WAV 16 kHz моно (через pipe, без файлов на входе)."""
+    if shutil.which("ffmpeg") is None:
+        raise BridgeError(503, "ffmpeg_missing", hint="pkg install ffmpeg")
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", *WAV_ARGS,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(input=data), timeout=FFMPEG_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise BridgeError(502, "convert_failed", reason="timeout")
+    if proc.returncode != 0 or not out:
+        raise BridgeError(502, "convert_failed")
+    return out
+
+
+async def device_shazam(request):
+    body = await json_body(request)
+    raw = body.get("audio")
+    if not isinstance(raw, str) or not raw:
+        raise BridgeError(400, "audio_required")
+    if len(raw) > SHAZAM_MAX_B64:
+        raise BridgeError(413, "audio_too_long", max=SHAZAM_MAX_B64)
+    try:
+        data = base64.b64decode(raw, validate=True)
+    except (ValueError, TypeError):
+        raise BridgeError(400, "bad_audio")
+    # Библиотеку ищем при запросе, а не при запуске: без неё мост работает, а Shazam отвечает подсказкой.
+    try:
+        import shazamio
+    except ImportError:
+        raise BridgeError(503, "shazamio_missing", hint=SHAZAM_HINT)
+    wav = await to_wav16k(data)
+    with tempfile.TemporaryDirectory(prefix="shz-") as tmp:
+        path = os.path.join(tmp, "clip.wav")
+        with open(path, "wb") as f:
+            f.write(wav)
+        try:
+            found = await asyncio.wait_for(shazamio.Shazam().recognize(path), timeout=SHAZAM_TIMEOUT_S)
+        except asyncio.TimeoutError:
+            raise BridgeError(504, "shazam_timeout")
+        except Exception as e:  # библиотека может падать на сети или на формате; текст ошибки в лог, не клиенту
+            log.warning("shazamio: %s", type(e).__name__)
+            raise BridgeError(502, "shazam_failed")
+    track = found.get("track") if isinstance(found, dict) else None
+    if not track:
+        return web.json_response({"ok": True, "found": False})
+    return web.json_response({
+        "ok": True,
+        "found": True,
+        "title": str(track.get("title", "")),
+        "artist": str(track.get("subtitle", "")),
+    })
+
+
 def make_app(client, token, worker=None):
     app = web.Application(middlewares=[error_middleware, auth_middleware])
     app["client"] = client
@@ -586,6 +757,11 @@ def make_app(client, token, worker=None):
         web.post("/send", send),
         web.get("/media/opus", media_opus),
         web.post("/media/transcribe", media_transcribe),
+        web.get("/device/status", device_status),
+        web.get("/device/clipboard", device_clipboard_get),
+        web.post("/device/clipboard", device_clipboard_set),
+        web.post("/device/torch", device_torch),
+        web.post("/device/shazam", device_shazam),
     ])
     return app
 

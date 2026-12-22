@@ -15,7 +15,9 @@
 // Binding:
 //   AI -> Workers AI, declared in wrangler.toml as [ai] binding = "AI"
 
-// Unverified on device: exact model id and input format for Whisper on Workers AI.
+import { OPEN_METEO_URL, NBU_URL, DIGEST_SYSTEM, weatherFromOpenMeteo, ratesFromNbu, factsText, plainLines, parseAiLines } from './digest.js'
+
+// Не проверено на часах: точная модель и формат входа Whisper на Workers AI.
 // Stage-0 check E6 decides whether OPUS (base64) is accepted or WAV is needed.
 const WHISPER_MODEL = '@cf/openai/whisper-large-v3-turbo'
 const MAX_ECHO = 65536
@@ -169,7 +171,7 @@ function safeHost(baseUrl) {
 }
 
 // Один вызов одного провайдера. Бросает ошибку, если ответа нет или он пустой.
-async function callChat(cfg, messages, { timeoutMs, maxTokens }) {
+async function callChat(cfg, messages, { timeoutMs, maxTokens, system = AI_SYSTEM }) {
   return withTimeout(timeoutMs, async (signal) => {
     const res = await fetch(cfg.baseUrl + '/chat/completions', {
       method: 'POST',
@@ -179,7 +181,7 @@ async function callChat(cfg, messages, { timeoutMs, maxTokens }) {
       },
       body: JSON.stringify({
         model: cfg.model,
-        messages: [{ role: 'system', content: AI_SYSTEM }, ...messages],
+        messages: [{ role: 'system', content: system }, ...messages],
         max_tokens: maxTokens,
         temperature: 0.7,
         stream: false,
@@ -198,15 +200,14 @@ async function callChat(cfg, messages, { timeoutMs, maxTokens }) {
 }
 
 // Идём по цепочке. Ошибка любого провайдера (HTTP, таймаут, пустой ответ) = переход к следующему.
-async function aiChat(env, messages) {
+// Возвращает { ok, reply, provider } или { ok: false, error, attempts }. HTTP-ответа не формирует.
+async function aiReply(env, messages, { system = AI_SYSTEM, budgetMs = CHAIN_BUDGET_MS, perMs = PER_PROVIDER_MS } = {}) {
   const list = PROVIDERS.map((p) => providerConfig(env, p)).filter(Boolean)
-  if (list.length === 0) {
-    return json({ ok: false, error: 'no AI provider key is set' }, 500)
-  }
+  if (list.length === 0) return { ok: false, error: 'no AI provider key is set', attempts: [] }
   const started = Date.now()
   const attempts = []
   for (const cfg of list) {
-    const left = CHAIN_BUDGET_MS - (Date.now() - started)
+    const left = budgetMs - (Date.now() - started)
     if (left < 2000) {
       attempts.push({ provider: cfg.id, error: 'пропущен: вышел общий бюджет времени' })
       continue
@@ -214,15 +215,22 @@ async function aiChat(env, messages) {
     const t0 = Date.now()
     try {
       const reply = await callChat(cfg, messages, {
-        timeoutMs: Math.min(PER_PROVIDER_MS, left),
+        timeoutMs: Math.min(perMs, left),
         maxTokens: MAX_TOKENS,
+        system,
       })
-      return json({ ok: true, reply, provider: cfg.id, tried: attempts.length + 1 })
+      return { ok: true, reply, provider: cfg.id, tried: attempts.length + 1 }
     } catch (e) {
       attempts.push({ provider: cfg.id, error: errorText(e), ms: Date.now() - t0 })
     }
   }
-  return json({ ok: false, error: 'all providers failed', attempts }, 502)
+  return { ok: false, error: 'all providers failed', attempts }
+}
+
+async function aiChat(env, messages, system) {
+  const r = await aiReply(env, messages, system ? { system } : {})
+  if (!r.ok) return json(r, r.error === 'no AI provider key is set' ? 500 : 502)
+  return json(r)
 }
 
 // Статус: без probe только конфиг (ключ задан или нет). С probe=1 реальный короткий запрос
@@ -610,6 +618,35 @@ async function readPage(rawUrl) {
   return doc
 }
 
+// ---------- сводка: открытые источники ----------
+
+// Таймаут 4 с на источник: часы ждут сводку не дольше ~12 с вместе с ИИ.
+async function fetchWeather() {
+  try {
+    const data = await withTimeout(4000, async (signal) => {
+      const res = await fetch(OPEN_METEO_URL, { signal, headers: { 'user-agent': WEB_UA } })
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      return res.json()
+    })
+    return weatherFromOpenMeteo(data)
+  } catch {
+    return null
+  }
+}
+
+async function fetchRates() {
+  try {
+    const list = await withTimeout(4000, async (signal) => {
+      const res = await fetch(NBU_URL, { signal, headers: { 'user-agent': WEB_UA } })
+      if (!res.ok) throw new Error('HTTP ' + res.status)
+      return res.json()
+    })
+    return ratesFromNbu(list)
+  } catch {
+    return null
+  }
+}
+
 // ---------- маршруты ----------
 
 export default {
@@ -669,7 +706,14 @@ export default {
         ...cleanHistory(body.history),
         { role: 'user', content: body.message.slice(0, MAX_MSG) },
       ]
-      return aiChat(env, messages)
+      let system
+      if (body.system !== undefined) {
+        if (typeof body.system !== 'string' || body.system.length > 1500) {
+          return json({ ok: false, error: 'bad system' }, 400)
+        }
+        system = body.system
+      }
+      return aiChat(env, messages, system)
     }
 
     // Поиск. GET /web/search?q=... -> { ok, provider, results: [{title, url, snippet}], attempts }
@@ -708,6 +752,26 @@ export default {
         if (e instanceof HttpError) return json({ ok: false, error: e.code }, e.status)
         return json({ ok: false, error: 'fetch_failed', detail: errorText(e) }, 502)
       }
+    }
+
+    // Утренняя сводка: погода в Одессе и курс НБУ без ключей; ИИ сжимает в строки для часов.
+    if (url.pathname === '/digest' && req.method === 'GET') {
+      const [weather, rates] = await Promise.all([fetchWeather(), fetchRates()])
+      let lines = null
+      let source = 'plain'
+      if (weather || rates) {
+        const ai = await aiReply(env, [{ role: 'user', content: factsText(weather, rates) }], {
+          system: DIGEST_SYSTEM,
+          budgetMs: 6000,
+          perMs: 5000,
+        })
+        if (ai.ok) {
+          lines = parseAiLines(ai.reply)
+          if (lines) source = 'ai'
+        }
+      }
+      if (!lines) lines = plainLines(weather, rates)
+      return json({ ok: true, source, lines, weather, rates, asOf: new Date().toISOString() })
     }
 
     return json({ ok: false, error: 'not found' }, 404)

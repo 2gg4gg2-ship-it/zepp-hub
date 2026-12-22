@@ -5,8 +5,8 @@
     "appName": "zepp-hub-test",
     "appType": "app",
     "version": {
-      "code": 4,
-      "name": "0.0.4"
+      "code": 6,
+      "name": "0.0.6"
     },
     "icon": "icon.png",
     "vender": "personal",
@@ -33,7 +33,14 @@
             "page/chat",
             "page/browser",
             "page/telegram",
-            "page/tests"
+            "page/tests",
+            "page/catalog",
+            "page/dictaphone",
+            "page/remote",
+            "page/digest",
+            "page/shazam",
+            "page/quest",
+            "page/games"
           ]
         },
         "app-side": {
