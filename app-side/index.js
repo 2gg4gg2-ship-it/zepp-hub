@@ -112,14 +112,14 @@ function parseBridge(res) {
   return data
 }
 
-async function bridge(method, path, payload, timeoutMs = TG_TIMEOUT_MS) {
+async function bridge(method, path, payload) {
   const token = bridgeToken()
   const opts = { url: TG_BRIDGE + path, method, headers: { 'X-Bridge-Token': token } }
   if (payload !== undefined) {
     opts.headers['Content-Type'] = 'application/json'
     opts.body = JSON.stringify(payload)
   }
-  const res = await withTimeout(fetch(opts), timeoutMs)
+  const res = await withTimeout(fetch(opts), TG_TIMEOUT_MS)
   return parseBridge(res)
 }
 
@@ -131,28 +131,6 @@ function tgFail(err) {
 
 let dictParts = []
 let dictExpected = 0
-// Карманный Shazam: свой буфер кусков (отдельно от диктофона).
-let shzParts = []
-let shzExpected = 0
-// Распознавание на мосте: короче таймаута часов (15 с). Мост сам отвечает через 12 с.
-const SHAZAM_TIMEOUT_MS = 13000
-
-// Понятный текст для часов по коду ошибки моста.
-function shazamFail(err) {
-  const code = String((err && err.message) || err)
-  const hints = {
-    shazamio_missing: 'Нет библиотеки shazamio. В Termux выполните: pip install shazamio',
-    ffmpeg_missing: 'В Termux нет ffmpeg. Выполните: pkg install ffmpeg',
-    shazam_timeout: 'Распознавание заняло слишком долго, попробуйте ещё раз',
-    shazam_failed: 'Shazam не ответил, попробуйте ещё раз',
-    convert_failed: 'Не удалось подготовить запись',
-    audio_required: 'Запись пустая',
-    bad_audio: 'Запись повреждена, повторите',
-    audio_too_long: 'Запись слишком длинная',
-  }
-  return hints[code] || tgFail(err)
-}
-
 AppSideService(
   BaseSideService({
     onInit() {
@@ -292,37 +270,6 @@ AppSideService(
             res(null, { ok: true, summary: tidySummary(body.reply) })
           })
           .catch((err) => res(String((err && err.message) || err)))
-        return
-      }
-
-      // ---------- Модуль 4, утилита 4: Карманный Shazam (фрагмент звука -> мост -> shazamio) ----------
-      if (method === 'SHZ_START') {
-        shzParts = []
-        shzExpected = Math.min(40, Math.max(1, parseInt(params.n, 10) || 0))
-        return res(null, { ok: shzExpected > 0, expected: shzExpected })
-      }
-      if (method === 'SHZ_CHUNK') {
-        const i = parseInt(params.i, 10)
-        const data = typeof params.data === 'string' ? params.data : ''
-        if (!(i >= 0 && i < shzExpected) || data.length === 0 || data.length > CHUNK_CHARS + 64) {
-          return res(null, { ok: false, error: 'плохой кусок записи' })
-        }
-        shzParts[i] = data
-        return res(null, { ok: true, i })
-      }
-      if (method === 'SHZ_RECOGNIZE') {
-        // Склеиваем куски и отправляем на мост. Куски очищаем в любом случае.
-        let audio
-        try {
-          audio = joinParts(Array.from({ length: shzExpected }, (_, k) => shzParts[k]), shzExpected)
-        } catch (err) {
-          shzParts = []
-          return res(null, { ok: false, error: String(err.message || err) })
-        }
-        shzParts = []
-        bridge('POST', '/device/shazam', { audio }, SHAZAM_TIMEOUT_MS)
-          .then((data) => res(null, data))
-          .catch((err) => res(shazamFail(err)))
         return
       }
 

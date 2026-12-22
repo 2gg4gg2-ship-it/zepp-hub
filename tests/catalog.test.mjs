@@ -53,7 +53,7 @@ test('иконка каждой строки есть в assets/icons/ (белы
 })
 
 test('в app.json все страницы Модуля 4 зарегистрированы', () => {
-  for (const p of ['page/catalog', 'page/dictaphone', 'page/remote', 'page/digest', 'page/shazam', 'page/quest', 'page/games']) {
+  for (const p of ['page/catalog', 'page/dictaphone', 'page/remote', 'page/digest', 'page/quest']) {
     assert.ok(PAGES.includes(p), p)
   }
 })

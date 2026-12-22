@@ -152,12 +152,6 @@ def sun(c, s):
         d.line((x1 * u, y1 * u, x2 * u, y2 * u), fill=c, width=wd)
 
 
-def waves(c, s):
-    d = ImageDraw.Draw(s)
-    u = s.size[0] / 24
-    wd = max(2, int(2.6 * u))
-    for x, h in ((5, 6), (9.5, 12), (14, 16), (18.5, 9)):
-        d.line((x * u, (12 - h / 2) * u, x * u, (12 + h / 2) * u), fill=c, width=wd)
 
 
 def puzzle(c, s):
@@ -167,15 +161,6 @@ def puzzle(c, s):
     d.ellipse((14 * u, 2.5 * u, 20.5 * u, 9 * u), fill=c)
 
 
-def gamepad(c, s):
-    d = ImageDraw.Draw(s)
-    u = s.size[0] / 24
-    wd = max(1, int(1.7 * u))
-    d.rounded_rectangle((2 * u, 6.5 * u, 22 * u, 18.5 * u), radius=4 * u, outline=c, width=wd)
-    d.rounded_rectangle((5.5 * u, 10.8 * u, 9.5 * u, 12.6 * u), radius=0.6 * u, fill=c)
-    d.rounded_rectangle((7.1 * u, 9.2 * u, 7.9 * u, 14.2 * u), radius=0.6 * u, fill=c)
-    d.ellipse((14.2 * u, 10 * u, 16.4 * u, 12.2 * u), fill=c)
-    d.ellipse((17.4 * u, 12.6 * u, 19.6 * u, 14.8 * u), fill=c)
 
 
 def bolt(c, s):
@@ -229,26 +214,6 @@ def scroll(c, s):
         d.line((9 * u, y * u, 15 * u, y * u), fill=c, width=wd)
 
 
-def flag(c, s):
-    d = ImageDraw.Draw(s)
-    u = s.size[0] / 24
-    wd = max(1, int(1.8 * u))
-    d.line((6 * u, 3 * u, 6 * u, 21 * u), fill=c, width=wd)
-    d.polygon([(6 * u, 4 * u), (19 * u, 7.5 * u), (6 * u, 12 * u)], fill=c)
-
-
-def mine(c, s):
-    # Морская мина: корпус с кольцом, ядро в центре и четыре толстых шипа по осям (не солнце).
-    d = ImageDraw.Draw(s)
-    u = s.size[0] / 24
-    wd = max(1, int(1.6 * u))
-    cx, cy = 12 * u, 12.5 * u
-    d.ellipse((cx - 6 * u, cy - 6 * u, cx + 6 * u, cy + 6 * u), outline=c, width=wd)
-    d.ellipse((cx - 3 * u, cy - 3 * u, cx + 3 * u, cy + 3 * u), fill=c)
-    sp = max(2, int(2.6 * u))
-    for dx, dy in ((0, -1), (1, 0), (0, 1), (-1, 0)):
-        d.line((cx + dx * 6 * u, cy + dy * 6 * u, cx + dx * 9.5 * u, cy + dy * 9.5 * u), fill=c, width=sp)
-
 
 
 def tent(c, s):
@@ -267,21 +232,14 @@ def magnifier(c, s):
     d.line((14 * u, 14 * u, 20.5 * u, 20.5 * u), fill=c, width=max(2, int(2.6 * u)))
 
 
-def clock(c, s):
-    d = ImageDraw.Draw(s)
-    u = s.size[0] / 24
-    wd = max(1, int(1.8 * u))
-    d.ellipse((3 * u, 3 * u, 21 * u, 21 * u), outline=c, width=wd)
-    d.line((12 * u, 12 * u, 12 * u, 6.5 * u), fill=c, width=wd)
-    d.line((12 * u, 12 * u, 16.5 * u, 14.5 * u), fill=c, width=wd)
 
 
 SHAPES = {
     'mic': mic, 'keyboard': keyboard, 'sparkle': sparkle, 'play': play, 'stop': stop,
     'close': close, 'back': back, 'pencil': pencil, 'check': check, 'backspace': backspace,
-    'grid': grid, 'note': note, 'phone': phone, 'sun': sun, 'waves': waves, 'puzzle': puzzle,
-    'gamepad': gamepad, 'bolt': bolt, 'clipboard': clipboard, 'refresh': refresh, 'bookmark': bookmark,
-    'scroll': scroll, 'flag': flag, 'mine': mine, 'tent': tent, 'magnifier': magnifier, 'clock': clock,
+    'grid': grid, 'note': note, 'phone': phone, 'sun': sun, 'puzzle': puzzle,
+    'bolt': bolt, 'clipboard': clipboard, 'refresh': refresh, 'bookmark': bookmark,
+    'scroll': scroll, 'tent': tent, 'magnifier': magnifier,
 }
 
 

@@ -36,7 +36,6 @@ Cloudflare Worker (/stt) по адресу и с токеном из config.json
   GET  /device/clipboard      -> {ok, text}                          (termux-clipboard-get)
   POST /device/clipboard      {"text": "..."} -> {ok, length}        (termux-clipboard-set, текст через stdin)
   POST /device/torch          {"on": true|false} -> {ok, on}         (termux-torch on|off)
-  POST /device/shazam         {"audio": base64 OGG/Opus} -> {ok, found, title, artist} (shazamio)
   Ни один из них не вызывается сам: только по запросу с часов.
   chat_id "me" в /send — «Избранное» (Saved Messages).
 
@@ -65,7 +64,6 @@ import os
 import secrets
 import shutil
 import sys
-import tempfile
 import urllib.error
 import urllib.request
 from collections import OrderedDict
@@ -672,79 +670,6 @@ async def device_torch(request):
     return web.json_response({"ok": True, "on": on})
 
 
-# ---------- Карманный Shazam: распознавание фрагмента звука (shazamio) ----------
-# Часы пишут короткий фрагмент (OGG/Opus), мост переводит его в WAV 16 kHz моно через ffmpeg,
-# кладёт во временную папку, распознаёт и удаляет файл. Аудио на диск дольше запроса не остаётся.
-SHAZAM_MAX_B64 = 600_000  # base64: около 450 KB Opus, больше 6 секунд не нужно
-SHAZAM_TIMEOUT_S = 60
-SHAZAM_HINT = "pip install shazamio (в Termux нужен Python, потом перезапустите мост)"
-WAV_ARGS = [
-    "-hide_banner", "-loglevel", "error",
-    "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
-    "-f", "wav", "pipe:1",
-]
-
-
-async def to_wav16k(data):
-    """Аудио любого формата -> WAV 16 kHz моно (через pipe, без файлов на входе)."""
-    if shutil.which("ffmpeg") is None:
-        raise BridgeError(503, "ffmpeg_missing", hint="pkg install ffmpeg")
-    proc = await asyncio.create_subprocess_exec(
-        "ffmpeg", *WAV_ARGS,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.DEVNULL,
-    )
-    try:
-        out, _ = await asyncio.wait_for(proc.communicate(input=data), timeout=FFMPEG_TIMEOUT_S)
-    except asyncio.TimeoutError:
-        proc.kill()
-        await proc.wait()
-        raise BridgeError(502, "convert_failed", reason="timeout")
-    if proc.returncode != 0 or not out:
-        raise BridgeError(502, "convert_failed")
-    return out
-
-
-async def device_shazam(request):
-    body = await json_body(request)
-    raw = body.get("audio")
-    if not isinstance(raw, str) or not raw:
-        raise BridgeError(400, "audio_required")
-    if len(raw) > SHAZAM_MAX_B64:
-        raise BridgeError(413, "audio_too_long", max=SHAZAM_MAX_B64)
-    try:
-        data = base64.b64decode(raw, validate=True)
-    except (ValueError, TypeError):
-        raise BridgeError(400, "bad_audio")
-    # Библиотеку ищем при запросе, а не при запуске: без неё мост работает, а Shazam отвечает подсказкой.
-    try:
-        import shazamio
-    except ImportError:
-        raise BridgeError(503, "shazamio_missing", hint=SHAZAM_HINT)
-    wav = await to_wav16k(data)
-    with tempfile.TemporaryDirectory(prefix="shz-") as tmp:
-        path = os.path.join(tmp, "clip.wav")
-        with open(path, "wb") as f:
-            f.write(wav)
-        try:
-            found = await asyncio.wait_for(shazamio.Shazam().recognize(path), timeout=SHAZAM_TIMEOUT_S)
-        except asyncio.TimeoutError:
-            raise BridgeError(504, "shazam_timeout")
-        except Exception as e:  # библиотека может падать на сети или на формате; текст ошибки в лог, не клиенту
-            log.warning("shazamio: %s", type(e).__name__)
-            raise BridgeError(502, "shazam_failed")
-    track = found.get("track") if isinstance(found, dict) else None
-    if not track:
-        return web.json_response({"ok": True, "found": False})
-    return web.json_response({
-        "ok": True,
-        "found": True,
-        "title": str(track.get("title", "")),
-        "artist": str(track.get("subtitle", "")),
-    })
-
-
 def make_app(client, token, worker=None):
     app = web.Application(middlewares=[error_middleware, auth_middleware])
     app["client"] = client
@@ -761,7 +686,6 @@ def make_app(client, token, worker=None):
         web.get("/device/clipboard", device_clipboard_get),
         web.post("/device/clipboard", device_clipboard_set),
         web.post("/device/torch", device_torch),
-        web.post("/device/shazam", device_shazam),
     ])
     return app
 
