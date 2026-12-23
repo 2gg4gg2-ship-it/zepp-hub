@@ -354,6 +354,32 @@ def cache_put(key, entry):
         MEDIA_CACHE.popitem(last=False)
 
 
+MP3_ARGS = ["-hide_banner", "-loglevel", "error", "-i", "pipe:0", "-vn", "-ac", "1", "-ar", "16000",
+            "-c:a", "libmp3lame", "-b:a", "24k", "-f", "mp3", "pipe:1"]
+MP3_PART = 4500  # байт на кусок: кратно 3, base64 = 6000 знаков, помещается в сообщение BLE
+
+
+async def to_mp3(data):
+    """OGG/Opus -> MP3: плеер часов играет MP3. Через pipe, файлов на диск не пишем."""
+    if shutil.which("ffmpeg") is None:
+        raise BridgeError(503, "ffmpeg_missing", hint="pkg install ffmpeg")
+    proc = await asyncio.create_subprocess_exec(
+        "ffmpeg", *MP3_ARGS,
+        stdin=asyncio.subprocess.PIPE,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.DEVNULL,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(input=data), timeout=FFMPEG_TIMEOUT_S)
+    except asyncio.TimeoutError:
+        proc.kill()
+        await proc.wait()
+        raise BridgeError(502, "convert_failed", reason="timeout")
+    if proc.returncode != 0 or not out:
+        raise BridgeError(502, "convert_failed")
+    return out
+
+
 async def to_opus(data):
     """Звуковая дорожка кружка -> OGG/Opus 24 kbps, моно. Через pipe, файлов на диск не пишем."""
     proc = await asyncio.create_subprocess_exec(
@@ -560,6 +586,26 @@ async def media_opus(request):
     })
 
 
+async def media_mp3(request):
+    client = request.app["client"]
+    chat_id = required_int(request, "chat_id")
+    msg_id = required_int(request, "msg_id")
+    part = max(0, int_param(request, "part", 0))
+    entry = await prepare_media(client, chat_id, msg_id, MAX_PLAY_SEC)
+    if "mp3" not in entry:
+        entry["mp3"] = await to_mp3(entry["opus"])
+    mp3 = entry["mp3"]
+    parts = (len(mp3) + MP3_PART - 1) // MP3_PART
+    if part >= parts:
+        raise BridgeError(400, "bad_part")
+    return web.json_response({
+        "ok": True,
+        "part": part,
+        "parts": parts,
+        "b64": base64.b64encode(mp3[part * MP3_PART:(part + 1) * MP3_PART]).decode("ascii"),
+    })
+
+
 async def media_transcribe(request):
     client = request.app["client"]
     worker = request.app.get("worker")
@@ -681,6 +727,7 @@ def make_app(client, token, worker=None):
         web.get("/messages", messages),
         web.post("/send", send),
         web.get("/media/opus", media_opus),
+        web.get("/media/mp3", media_mp3),
         web.post("/media/transcribe", media_transcribe),
         web.get("/device/status", device_status),
         web.get("/device/clipboard", device_clipboard_get),

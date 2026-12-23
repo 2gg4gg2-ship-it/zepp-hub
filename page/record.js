@@ -13,6 +13,8 @@ const REC_MS = 5000
 const logLines = []
 let logW = null
 let recorder = null
+let player = null
+let recTimer = null
 
 function errText(e) {
   return e && e.message ? e.message : String(e)
@@ -25,6 +27,7 @@ function log(line) {
 }
 
 function stopRec() {
+  recTimer = null
   try {
     if (recorder) recorder.stop()
     log('REC: стоп — проверьте воспроизведение')
@@ -39,19 +42,36 @@ function startRec() {
     recorder.setFormat(codec.OPUS, { target_file: FILE })
     recorder.start()
     log('REC: запись ' + REC_MS / 1000 + ' с -> ' + FILE)
-    setTimeout(stopRec, REC_MS)
+    recTimer = setTimeout(stopRec, REC_MS)
   } catch (e) {
     log('REC ERR: ' + errText(e))
   }
 }
 
+function release() {
+  try {
+    if (player) {
+      player.stop()
+      player.release()
+    }
+  } catch (e) {
+    console.log('[rec] release: ' + errText(e))
+  }
+  player = null
+}
+
 function play() {
   try {
-    const player = create(id.PLAYER)
+    release()
+    player = create(id.PLAYER)
+    player.addEventListener(player.event.PREPARE, (ok) => {
+      if (!ok) return log('PLAY: prepare не удался')
+      player.start()
+      log('PLAY: запущено')
+    })
+    player.addEventListener(player.event.COMPLETE, release)
     player.setSource(player.source.FILE, { file: FILE })
     player.prepare()
-    player.start()
-    log('PLAY: запущено')
   } catch (e) {
     log('PLAY ERR: ' + errText(e))
   }
@@ -126,5 +146,12 @@ Page({
       click_func: () => back(),
     })
   },
-  onDestroy() {},
+  onDestroy() {
+    if (recTimer) {
+      clearTimeout(recTimer)
+      stopRec()
+    }
+    release()
+    logW = null
+  },
 })

@@ -124,14 +124,14 @@ function parseBridge(res) {
   return data
 }
 
-async function bridge(method, path, payload) {
+async function bridge(method, path, payload, timeoutMs = TG_TIMEOUT_MS) {
   const token = bridgeToken()
   const opts = { url: TG_BRIDGE + path, method, headers: { 'X-Bridge-Token': token } }
   if (payload !== undefined) {
     opts.headers['Content-Type'] = 'application/json'
     opts.body = JSON.stringify(payload)
   }
-  const res = await withTimeout(fetch(opts), TG_TIMEOUT_MS)
+  const res = await withTimeout(fetch(opts), timeoutMs)
   return parseBridge(res)
 }
 
@@ -222,6 +222,34 @@ AppSideService(
         bridge('GET', '/messages?chat_id=' + encodeURIComponent(chat) + '&limit=' + limit)
           .then((data) => res(null, { ok: true, messages: normalizeMessages(data, limit) }))
           .catch((err) => res(tgFail(err)))
+        return
+      }
+      if (method === 'TG_TEXT' || method === 'TG_TRANSCRIBE' || method === 'TG_MEDIA') {
+        const chat = String(params.chat || '').trim()
+        const msgId = parseInt(params.id, 10)
+        if (!/^-?\d+$/.test(chat) || !msgId) return res(null, { ok: false, error: 'неверный чат или сообщение' })
+        const query = 'chat_id=' + chat + '&msg_id=' + msgId
+        let job
+        if (method === 'TG_TEXT') {
+          // Мост отдаёт сообщения с id меньше before_id: берём одно, начиная с нужного.
+          job = bridge('GET', '/messages?chat_id=' + chat + '&limit=1&before_id=' + (msgId + 1)).then((data) => {
+            const msg = (data.messages || []).find((x) => Number(x.id) === msgId)
+            return { ok: Boolean(msg), text: msg ? String(msg.text || '').slice(0, 1000) : '' }
+          })
+        } else if (method === 'TG_TRANSCRIBE') {
+          job = bridge('POST', '/media/transcribe', { chat_id: Number(chat), msg_id: msgId }, 70000).then((data) => ({
+            ok: true,
+            text: String(data.text || '').slice(0, 1000),
+          }))
+        } else {
+          const part = Math.max(0, parseInt(params.part, 10) || 0)
+          job = bridge('GET', '/media/mp3?' + query + '&part=' + part, undefined, 60000).then((data) => ({
+            ok: true,
+            b64: data.b64,
+            parts: data.parts,
+          }))
+        }
+        job.then((out) => res(null, out)).catch((err) => res(tgFail(err)))
         return
       }
       if (method === 'TG_SEND') {

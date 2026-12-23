@@ -13,12 +13,15 @@ import { COLOR, TYPE } from '../lib/theme.js'
 // Не проверено на часах: длительность ответа ИИ относительно таймаута часов (E-QST1), перенос длинной сцены в списке (E-UI).
 // Экраны: genre (выбор жанра), scene (сцена, кнопка «Варианты»), choices (три варианта), busy, error.
 
+let cleanup = null
+
 Page(
   BasePage({
     build() {
       const page = this
       background()
-      statusBar()
+      const stopStatus = statusBar().stop
+      let reqId = 0
       const titleW = title('AI-квест')
 
       const S = { phase: 'genre', genre: null, scene: '', options: [], history: [], hint: '' }
@@ -44,6 +47,14 @@ Page(
       const retryPill = pill({ x: 76, y: 324, w: 200, h: 56, text: 'Ещё раз', accent: COLOR.ai, onTap: () => retry() })
       const errGenrePill = pill({ x: 284, y: 324, w: 120, h: 56, text: 'Жанр', outline: true, onTap: () => showGenre() })
 
+      const cancelPill = pill({ x: 140, y: 324, w: 200, h: 56, text: 'Отмена', icon: 'close', outline: true, onTap: () => cancel() })
+
+      function cancel() {
+        reqId++
+        if (S.scene) showScene()
+        else showGenre()
+      }
+
       // Текст кнопок вариантов: setText у группы pill меняет подпись без пересоздания виджета.
       function setOptionTexts() {
         optionPills.forEach((p, i) => setText(p, S.options[i] ? fitOne(S.options[i], 262, TYPE.caption) : ''))
@@ -62,6 +73,7 @@ Page(
         setVisible(genrePill, p === 'scene')
         optionPills.forEach((w, i) => setVisible(w, p === 'choices' && i < S.options.length))
         setVisible(sceneBack, p === 'choices')
+        setVisible(cancelPill, p === 'busy')
         setVisible(retryPill, p === 'error')
         setVisible(errGenrePill, p === 'error')
       }
@@ -95,9 +107,11 @@ Page(
         S.phase = 'busy'
         S.hint = S.scene ? 'Пишу продолжение…' : 'Придумываю первую сцену…'
         render()
+        const id = ++reqId
         page
           .request({ method: 'AI_CHAT', params: { message: req.message, history: req.history, system: questSystem(genreTitle(S.genre)) } })
           .then((r) => {
+            if (id !== reqId) return
             if (!r || !r.ok) throw new Error((r && r.error) || 'нет ответа ИИ')
             const parsed = parseQuest(r.reply)
             if (!parsed) throw new Error('ИИ ответил не по формату')
@@ -107,7 +121,9 @@ Page(
             setOptionTexts()
             showScene()
           })
-          .catch((err) => fail(errText(err), req))
+          .catch((err) => {
+            if (id === reqId) fail(errText(err), req)
+          })
       }
 
       function pickGenre(id) {
@@ -129,8 +145,15 @@ Page(
         else showGenre()
       }
 
+      cleanup = () => {
+        reqId++
+        stopStatus()
+      }
       showGenre()
     },
-    onDestroy() {},
+    onDestroy() {
+      if (cleanup) cleanup()
+      cleanup = null
+    },
   })
 )

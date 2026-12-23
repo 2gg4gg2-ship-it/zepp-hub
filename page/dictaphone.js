@@ -18,6 +18,7 @@ import { COLOR, TYPE } from '../lib/theme.js'
 const FILE = 'data://dict_note.opus'
 
 let stopStatus = null
+let cleanup = null
 
 function readBytes(path) {
   // readFileSync из @zos/fs: форма вызова проверяется на часах (E-DICT1).
@@ -46,6 +47,7 @@ Page(
       const S = { phase: 'idle', sec: 0, hint: '', summary: '' } // idle | rec | busy | result | error
       let recorder = null
       let tick = null
+      let sendTimer = null
 
       // Подпись в верхней части экрана: подсказка, прогресс или ошибка.
       const hintW = label({ x: 90, y: 100, w: 300, h: 96, text: '', size: TYPE.body, color: COLOR.text })
@@ -67,6 +69,7 @@ Page(
       resW.push(savePill, againPill)
 
       function render() {
+        if (S.dead) return
         const idle = S.phase === 'idle'
         const rec = S.phase === 'rec'
         const result = S.phase === 'result'
@@ -80,6 +83,7 @@ Page(
         recW.forEach((w) => setVisible(w, rec))
         resW.forEach((w) => setVisible(w, result))
         resultList.show(result)
+        setVisible(savePill, result && !S.saved)
       }
 
       function fail(msg) {
@@ -94,6 +98,8 @@ Page(
         S.phase = 'idle'
         S.hint = 'Нажмите «Записать» и говорите до ' + REC_MAX_SEC + ' секунд'
         S.summary = ''
+        S.saved = false
+        S.saving = false
         render()
       }
 
@@ -127,7 +133,7 @@ Page(
         S.hint = 'Сохраняю запись…'
         render()
         // Даём рекордеру дописать файл, прежде чем читать его.
-        setTimeout(sendAudio, 400)
+        sendTimer = setTimeout(sendAudio, 400)
       }
 
       function sendChunk(parts, i) {
@@ -177,24 +183,43 @@ Page(
       }
 
       function saveFav() {
+        if (S.saving || S.saved) return
+        S.saving = true
         S.hint = 'Сохраняю в Избранное…'
         render()
         page
           .request({ method: 'TG_SEND', params: { chat: 'me', text: favoriteText(S.summary, clockNow()), reply_to: null } })
           .then((r) => {
             if (!r || !r.ok) throw new Error((r && r.error) || 'нет ответа')
+            S.saving = false
+            S.saved = true
             S.hint = 'Сохранено в Избранное'
             render()
           })
           .catch((err) => {
+            S.saving = false
             S.hint = 'Не сохранилось: ' + errText(err)
             render()
           })
       }
 
+      cleanup = () => {
+        S.dead = true
+        clearInterval(tick)
+        clearTimeout(sendTimer)
+        if (S.phase === 'rec' && recorder) {
+          try {
+            recorder.stop()
+          } catch (e) {
+            console.log('[dict] stop: ' + errText(e))
+          }
+        }
+      }
       resetToIdle()
     },
     onDestroy() {
+      if (cleanup) cleanup()
+      cleanup = null
       if (stopStatus) stopStatus()
       stopStatus = null
     },

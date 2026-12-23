@@ -30,10 +30,12 @@ function template(type_id, dim) {
 const TPL_READY = template(1, false)
 const TPL_SOON = template(2, true)
 
+let stopStatus = null
+
 Page({
   build() {
     background()
-    statusBar()
+    stopStatus = statusBar().stop
     title('Каталог утилит')
 
     const rows = CATALOG.map((c) => ({
@@ -70,5 +72,8 @@ Page({
 
     pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, outline: true, onTap: () => back() })
   },
-  onDestroy() {},
+  onDestroy() {
+    if (stopStatus) stopStatus()
+    stopStatus = null
+  },
 })

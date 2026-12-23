@@ -52,12 +52,12 @@ Page(
     build() {
       const page = this
 
-      button(80, 90, 'PING', () => call(page, 'PING', 'PING', {}))
-      button(240, 90, 'Worker ping', () => call(page, 'WORKER', 'WORKER_HEALTH', {}))
-      button(80, 150, 'ECHO 16К', () => call(page, 'ECHO16', 'ECHO', { size: 16384 }))
-      button(240, 150, 'Worker 16К', () => call(page, 'WECHO16', 'WORKER_ECHO', { size: 16384 }))
-      button(80, 210, 'Worker 64К', () => call(page, 'WECHO64', 'WORKER_ECHO', { size: 65536 }))
-      button(240, 210, 'Назад', () => back())
+      button(80, 100, 'PING', () => call(page, 'PING', 'PING', {}))
+      button(240, 100, 'Worker ping', () => call(page, 'WORKER', 'WORKER_HEALTH', {}))
+      button(80, 160, 'ECHO 16К', () => call(page, 'ECHO16', 'ECHO', { size: 16384 }))
+      button(240, 160, 'Worker 16К', () => call(page, 'WECHO16', 'WORKER_ECHO', { size: 16384 }))
+      button(80, 220, 'Worker 64К', () => call(page, 'WECHO64', 'WORKER_ECHO', { size: 65536 }))
+      button(240, 220, 'Назад', () => back())
 
       logW = createWidget(widget.TEXT, {
         x: 80,

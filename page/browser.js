@@ -2,6 +2,7 @@ import { BasePage } from '@zeppos/zml/base-page'
 import { createWidget, widget, prop } from '@zos/ui'
 import { back } from '@zos/router'
 import { background, statusBar, title, label, pill } from '../lib/components.js'
+import { onSwipe, offSwipe } from '../lib/gesture.js'
 import { createKeyboard } from '../lib/keyboard.js'
 import { createRowList } from '../lib/list.js'
 import { fitLines, fitOne, looksLikeUrl, normalizeUrl } from '../lib/text.js'
@@ -42,6 +43,8 @@ function setList(list, rows, keepPosition = false) {
   })
 }
 
+let cleanup = null
+
 Page(
   BasePage({
     build() {
@@ -57,7 +60,13 @@ Page(
       let readList = null
       let results = []
       let article = null // { url, title, rows, next, total }
-      let loading = false
+      let loading = null // статья, для которой идёт загрузка
+      let searchId = 0
+      let aiId = 0
+      let aiBusy = false
+      let aiOpen = false
+      let dead = false
+      let articleFrom = 'home'
       let answerShown = false // показан ответ ИИ вместо статьи
       let kbAsk = false // клавиатура открыта для вопроса к ИИ
       let screen = 'home'
@@ -67,6 +76,11 @@ Page(
       function show(name) {
         screen = name
         kb.close()
+        aiOpen = false
+        if (name === 'home') {
+          searchId++
+          setText(titleW, 'Браузер')
+        }
         aiW.forEach((w) => setVisible(w, false))
         homeW.forEach((w) => setVisible(w, name === 'home'))
         resW.forEach((w) => setVisible(w, name === 'results'))
@@ -95,15 +109,18 @@ Page(
 
       // ---------- поиск ----------
 
-      function openSearch(q) {
+      function openSearch(q, done) {
         results = []
         show('results')
         setText(titleW, fitOne('Ищу: ' + q, 240, TYPE.heading))
         resList.setRows([])
+        const id = ++searchId
         page
           .request({ method: 'WEB_SEARCH', params: { q } })
           .then((res) => {
+            if (dead || id !== searchId) return
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
+            if (done) done()
             results = (res.results || []).slice(0, 10)
             if (!results.length) {
               setText(titleW, 'Ничего не нашлось')
@@ -112,7 +129,9 @@ Page(
             setText(titleW, fitOne('Результатов: ' + results.length, 240, TYPE.heading))
             resList.setRows(results.map((r) => ({ title: fitOne(r.title, 268, TYPE.body), snip: fitOne(r.snippet || r.url, 268, TYPE.caption) })))
           })
-          .catch((err) => setText(titleW, fitOne('Ошибка: ' + errText(err), 240, TYPE.heading)))
+          .catch((err) => {
+            if (!dead && id === searchId) setText(titleW, fitOne('Ошибка: ' + errText(err), 240, TYPE.heading))
+          })
       }
 
       function openResult(index) {
@@ -122,26 +141,30 @@ Page(
 
       // ---------- чтение ----------
 
-      function openArticle(url, from) {
-        prevScreen = from
+      function openArticle(url, from, done) {
+        articleFrom = from
+        aiId++
+        aiBusy = false
         article = { url, title: '', rows: [], next: 0, total: 0 }
         answerShown = false
         show('read')
         setText(titleW, 'Загружаю…')
         setList(readList, [])
-        fetchPage(0, true)
+        fetchPage(0, true, done)
       }
 
-      function fetchPage(offset, first) {
-        if (loading || !article) return
-        loading = true
+      function fetchPage(offset, first, done) {
+        if (!article || loading === article) return
         const target = article
+        loading = target
+        const stale = () => dead || article !== target
         page
           .request({ method: 'WEB_READ', params: { url: target.url, from: offset } })
           .then((res) => {
-            loading = false
+            if (loading === target) loading = null
+            if (stale()) return
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
-            if (article !== target) return // пользователь ушёл на другую статью
+            if (done) done()
             target.url = res.url || target.url
             target.title = res.title || target.url
             for (const block of res.blocks || []) {
@@ -150,17 +173,18 @@ Page(
             }
             target.next = res.next
             target.total = res.total
+            if (answerShown) return
             setText(titleW, headerText())
             setList(readList, target.rows, !first)
           })
           .catch((err) => {
-            loading = false
-            setText(titleW, fitOne('Ошибка: ' + errText(err), 240, TYPE.heading))
+            if (loading === target) loading = null
+            if (!stale()) setText(titleW, fitOne('Ошибка: ' + errText(err), 240, TYPE.heading))
           })
       }
 
       function loadMore() {
-        if (!article || loading || answerShown) return
+        if (!article || loading === article || answerShown) return
         if (article.next == null) {
           setText(titleW, headerText())
           return
@@ -174,15 +198,18 @@ Page(
       const kb = createKeyboard({
         onSubmit: (text) => {
           if (!text) return
-          kb.clear()
+          // Черновик очищается только после успешного ответа.
+          const done = () => {
+            if (kb.getDraft().trim() === text.trim()) kb.clear()
+          }
           if (kbAsk) {
             kbAsk = false
             show('read')
-            ask('Ответь по-русски, опираясь на текст статьи. Вопрос: ' + text)
+            ask('Ответь по-русски, опираясь на текст статьи. Вопрос: ' + text, done)
             return
           }
-          if (looksLikeUrl(text)) openArticle(normalizeUrl(text), 'home')
-          else openSearch(text)
+          if (looksLikeUrl(text)) openArticle(normalizeUrl(text), 'home', done)
+          else openSearch(text, done)
         },
         onCancel: () => {
           kbAsk = false
@@ -193,46 +220,61 @@ Page(
       // ---------- ИИ: пересказ и вопрос по статье (AI_CHAT через Worker) ----------
 
       function setAiMenu(on) {
+        aiOpen = on
         aiW.forEach((w) => setVisible(w, on))
       }
 
-      function ask(instruction) {
-        if (!article || !article.rows.length) return
+      function ask(instruction, done) {
+        if (!article || !article.rows.length || aiBusy) return
         setAiMenu(false)
         const text = article.rows
           .map((r) => r.t)
           .join(' ')
           .slice(0, 1800)
         setText(titleW, 'ИИ думает…')
+        aiBusy = true
+        const id = ++aiId
+        const target = article
+        const stale = () => dead || id !== aiId || article !== target
         page
           .request({ method: 'AI_CHAT', params: { message: instruction + '\n\n' + text, history: [] } })
           .then((res) => {
+            if (stale()) return
+            aiBusy = false
             if (!res || !res.ok) throw new Error((res && res.error) || 'нет ответа')
+            if (done) done()
             answerShown = true
             setText(titleW, 'Ответ ИИ')
-            const lines = []
-            for (const line of fitLines(res.reply, READ_W, TYPE.body)) lines.push({ t: line })
-            setList(readList, lines)
+            setList(readList, fitLines(res.reply, READ_W, TYPE.body).map((line) => ({ t: line })))
           })
-          .catch((err) => setText(titleW, fitOne('ИИ: ' + errText(err), 240, TYPE.heading)))
+          .catch((err) => {
+            if (stale()) return
+            aiBusy = false
+            setText(titleW, fitOne('ИИ: ' + errText(err), 240, TYPE.heading))
+          })
       }
 
-      // «Назад» в меню ИИ: если показан ответ, возвращает статью; иначе уходит к предыдущему экрану.
-      function backFromAi() {
+      // «Назад» из статьи: сначала убирает ответ ИИ, потом ведёт туда, откуда открыли статью.
+      function backFromRead() {
         setAiMenu(false)
+        aiId++
+        aiBusy = false
         if (answerShown && article) {
           answerShown = false
           setText(titleW, headerText())
           setList(readList, article.rows)
           return
         }
-        show(prevScreen === 'results' ? 'results' : 'home')
+        const to = articleFrom === 'results' ? 'results' : 'home'
+        article = null
+        show(to)
+        if (to === 'results') setText(titleW, fitOne('Результатов: ' + results.length, 240, TYPE.heading))
       }
 
       // ---------- главная ----------
 
-      homeW.push(pill({ x: 90, y: 120, w: 300, h: 56, text: 'Поиск', size: TYPE.body, accent: COLOR.browser, onTap: () => openKbd({ lang: 'ru', draft: '' }) }))
-      homeW.push(pill({ x: 90, y: 192, w: 300, h: 56, text: 'Открыть ссылку', size: TYPE.body, onTap: () => openKbd({ lang: 'en', draft: 'https://' }) }))
+      homeW.push(pill({ x: 90, y: 120, w: 300, h: 56, text: 'Поиск', size: TYPE.body, accent: COLOR.browser, onTap: () => openKbd({ lang: 'ru' }) }))
+      homeW.push(pill({ x: 90, y: 192, w: 300, h: 56, text: 'Открыть ссылку', size: TYPE.body, onTap: () => openKbd({ lang: 'en', draft: kb.getDraft() || 'https://' }) }))
       homeW.push(pill({ x: 140, y: 324, w: 200, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, onTap: () => back() }))
 
       // ---------- результаты ----------
@@ -270,15 +312,35 @@ Page(
           size: TYPE.body,
           onTap: () => {
             kbAsk = true
-            openKbd({ lang: 'ru', draft: '' })
+            openKbd({ lang: 'ru' })
           },
         })
       )
-      aiW.push(pill({ x: 100, y: 268, w: 280, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, onTap: () => backFromAi() }))
+      aiW.push(pill({ x: 100, y: 268, w: 280, h: 56, text: 'Назад', icon: 'back', size: TYPE.body, onTap: () => backFromRead() }))
 
+      onSwipe({
+        right: () => {
+          if (screen === 'kbd') {
+            kbAsk = false
+            closeKbd()
+          } else if (screen === 'read') {
+            if (aiOpen) setAiMenu(false)
+            else backFromRead()
+          } else if (screen === 'results') show('home')
+          else return false
+          return true
+        },
+      })
+      cleanup = () => {
+        dead = true
+        offSwipe()
+        kb.destroy()
+      }
       show('home')
     },
     onDestroy() {
+      if (cleanup) cleanup()
+      cleanup = null
       if (stopStatus) stopStatus()
       stopStatus = null
     },

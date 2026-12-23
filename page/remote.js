@@ -12,6 +12,7 @@ import { COLOR, TYPE, RADIUS } from '../lib/theme.js'
 // данные читаются только при открытии экрана и по кнопке «Обновить».
 // Не проверено на часах: клавиатура поверх экрана (E-UI), текст ошибок моста, termux-clipboard-set через stdin.
 let stopStatus = null
+let cleanup = null
 
 Page(
   BasePage({
@@ -64,7 +65,6 @@ Page(
       // Клавиатура поверх экрана: текст уходит в буфер телефона.
       const kb = createKeyboard({
         onSubmit: (text) => {
-          kb.clear()
           kb.close()
           showMain()
           setText(clipW, 'Отправляю в буфер…')
@@ -72,6 +72,7 @@ Page(
             .request({ method: 'DEV_CLIP_SET', params: { text } })
             .then((r) => {
               if (!r || !r.ok) throw new Error((r && r.error) || 'нет ответа')
+              if (kb.getDraft().trim() === text.trim()) kb.clear()
               setText(clipW, clipboardCard(text, 'Скопировано на iQOO'))
             })
             .catch((err) => setText(clipW, 'Не скопировалось: ' + errText(err)))
@@ -84,7 +85,7 @@ Page(
 
       function openKbd() {
         hideAll()
-        kb.open({ lang: 'ru', draft: '' })
+        kb.open({ lang: 'ru' })
       }
 
       function loadStatus() {
@@ -126,9 +127,12 @@ Page(
       }
 
       // «Назад» — кнопка, а свайп вправо тоже возвращает на Каталог.
+      cleanup = () => kb.destroy()
       loadAll()
     },
     onDestroy() {
+      if (cleanup) cleanup()
+      cleanup = null
       if (stopStatus) stopStatus()
       stopStatus = null
     },
