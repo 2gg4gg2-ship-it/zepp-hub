@@ -123,20 +123,15 @@ test('кнопки на всех страницах целиком в безоп
   assert.ok(checked >= 20, 'проверили слишком мало кнопок: ' + checked)
 })
 
-test('плитки главного меню: круг целиком внутри безопасной зоны', () => {
-  const t = readFileSync(join(ROOT, 'page', 'index.js'), 'utf8')
-  const R = Number(t.match(/const R = (\d+)/)?.[1])
-  assert.ok(R > 0, 'не нашли радиус плитки R')
-  const centres = [...t.matchAll(/cx:\s*(\d+),\s*cy:\s*(\d+)/g)].map((m) => [Number(m[1]), Number(m[2])])
-  assert.ok(centres.length >= 4, 'плиток меньше четырёх: ' + centres.length)
-  for (const [cx, cy] of centres) {
-    // Все точки круга (края по диагонали) в пределах SAFE_R от центра экрана.
-    for (const a of [0, 45, 90, 135, 180, 225, 270, 315]) {
-      const px = cx + R * Math.cos((a * Math.PI) / 180)
-      const py = cy + R * Math.sin((a * Math.PI) / 180)
-      assert.ok(rectInSafe(px, py, 0, 0), `плитка ${cx},${cy} r=${R} выходит за круг экрана`)
-    }
+test('карточки главного меню: прямоугольники из lib/askview.js внутри безопасной зоны', async () => {
+  const { LAYOUT } = await import('./lib/askview.js')
+  const cards = LAYOUT.menu.cards
+  assert.equal(cards.length, 4, 'карточек меню должно быть четыре')
+  for (const r of [...cards, LAYOUT.menu.catalog]) {
+    assert.ok(rectInSafe(r.x, r.y, r.w, r.h), 'карточка меню выходит за круг: ' + JSON.stringify(r))
   }
+  const idx = readFileSync(join(ROOT, 'page', 'index.js'), 'utf8')
+  assert.ok(idx.includes("LAYOUT.menu.cards"), 'index.js берёт геометрию из lib/askview.js')
 })
 
 test('иконка кнопки с подписью помещается: ширина подписи не меньше 60 px у панельных кнопок 136 px', () => {

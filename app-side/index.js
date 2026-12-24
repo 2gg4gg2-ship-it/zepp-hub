@@ -72,6 +72,113 @@ async function workerPost(path, payload) {
   return parseBody(res)
 }
 
+// ---- Kairema на телефоне (127.0.0.1:8766): сначала он, при отказе — резервный Worker ----
+// Проверено на устройстве: /health с телефона отвечает. Вызовы из Side Service (E-AI) проверяются AI_CHAT на часах.
+const KAIREMA = 'http://127.0.0.1:8766'
+const KAIREMA_HEALTH_MS = 1500
+const KAIREMA_POLL_MS = 500
+const KAIREMA_MAX_MS = 120000
+const AI_SYSTEM = {
+  short: 'Ты голосовой ассистент на часах. Отвечай по-русски очень коротко: 1–3 предложения, без markdown и списков.',
+  long: 'Ты ассистент на часах. Отвечай по-русски подробно и понятно, простым текстом без markdown.',
+  code: 'Ты ассистент на часах. Дай рабочий код с короткими пояснениями. Вне блока кода без markdown.',
+}
+// Роли и шаблоны: подсказка для резервного Worker (Kairema получает role и сам выбирает инструкцию).
+const ROLE_HINT = {
+  study: 'Объясняй по шагам, как репетитор, с короткими примерами.',
+  simple: 'Объясняй максимально просто, как ребёнку.',
+  translate: 'Переводи текст: на русский, если он на другом языке; иначе на английский. Только перевод.',
+  brief: 'Отвечай одной короткой фразой.',
+}
+let aiSeq = 0 // номер текущего AI_CHAT: ответы устаревших запросов не отправляем
+
+function sleepMs(ms) {
+  return new Promise((r) => setTimeout(r, ms))
+}
+
+function secsSince(t0) {
+  return Math.round((Date.now() - t0) / 100) / 10
+}
+
+// Один вызов к Kairema: { status, data }. Сетевые ошибки и таймауты бросаются как исключения.
+async function kairemaCall(method, path, token, body, ms) {
+  const headers = {}
+  if (token) headers.Authorization = 'Bearer ' + token
+  if (body !== undefined) headers['Content-Type'] = 'application/json'
+  const res = await withTimeout(
+    fetch({ url: KAIREMA + path, method, headers, body: body === undefined ? undefined : JSON.stringify(body) }),
+    ms
+  )
+  let data = {}
+  try {
+    data = typeof res.body === 'string' ? JSON.parse(res.body) : res.body || {}
+  } catch (e) {
+    data = {}
+  }
+  return { status: Number(res.status) || 0, data }
+}
+
+async function kairemaHealth() {
+  try {
+    const r = await kairemaCall('GET', '/health', '', undefined, KAIREMA_HEALTH_MS)
+    return r.data.ok === true
+  } catch (e) {
+    return false
+  }
+}
+
+// Задание создано, опрашиваем /job/{id}. Ошибка после создания задания не уводит на резерв (не платим дважды).
+async function askKairema(p, token, isStale) {
+  const provider = String(p.provider || readSetting('kairemaProvider') || '').trim()
+  const created = await kairemaCall('POST', '/ask', token, { provider, mode: p.mode, search: p.search, q: p.message, role: p.role || '' }, 5000)
+  if (!created.data.jobId) {
+    const err = new Error(created.data.error || 'Kairema не приняла запрос')
+    err.code = created.data.error || 'no_job'
+    throw err
+  }
+  const id = created.data.jobId
+  const until = Date.now() + KAIREMA_MAX_MS
+  try {
+    while (Date.now() < until) {
+      await sleepMs(KAIREMA_POLL_MS)
+      if (isStale()) throw new Error('отменено')
+      const j = (await kairemaCall('GET', '/job/' + id, token, undefined, 3000)).data
+      if (j.state === 'done') return { reply: String(j.text || ''), provider }
+      if (j.state === 'failed') throw new Error(j.error || 'ошибка Kairema')
+    }
+    throw new Error('Kairema не ответила за 120 с')
+  } catch (e) {
+    e.jobCreated = true
+    throw e
+  }
+}
+
+// Kairema, если она жива и задан токен; иначе или при отказе до создания задания — резервный Worker.
+async function askAi(p, isStale) {
+  const t0 = Date.now()
+  const token = String(readSetting('kairemaToken') || '').trim()
+  const kairemaUp = token ? await kairemaHealth() : false
+  if (kairemaUp) {
+    try {
+      const out = await askKairema(p, token, isStale)
+      return { ok: true, reply: out.reply, source: 'kairema', provider: out.provider, secs: secsSince(t0), fallback: false }
+    } catch (e) {
+      if (e.code === 'search_unsupported' || e.jobCreated) throw e
+    }
+  }
+  const body = await workerPost('/ai/chat', { message: p.message, history: p.history, system: AI_SYSTEM[p.mode] + (p.role && ROLE_HINT[p.role] ? ' ' + ROLE_HINT[p.role] : '') })
+  if (!body || !body.ok) throw new Error((body && body.error) || 'резервный сервер не ответил')
+  return {
+    ok: true,
+    reply: String(body.reply),
+    source: 'worker',
+    provider: body.provider || '',
+    secs: secsSince(t0),
+    fallback: true,
+    search_ignored: p.search,
+  }
+}
+
 // Оставляем только короткую историю и только нужные поля: меньше байт по BLE.
 function cleanHistory(raw) {
   if (!Array.isArray(raw)) return []
@@ -174,19 +281,48 @@ AppSideService(
           .catch((err) => res(String((err && err.message) || err)))
         return
       }
+      if (method === 'AI_STATUS') {
+        // Для экрана ассистента: есть ли Kairema (токен задан и /health отвечает).
+        const hasToken = Boolean(readSetting('kairemaToken'))
+        kairemaHealth()
+          .then((up) => res(null, { ok: true, kairema: hasToken && up, configured: hasToken }))
+          .catch(() => res(null, { ok: true, kairema: false, configured: hasToken }))
+        return
+      }
+      if (method === 'AI_PROFILE') {
+        // Список провайдеров Kairema без ключей (для экрана «ИИ-провайдер»). Нет Kairema — ok:false.
+        const token = String(readSetting('kairemaToken') || '').trim()
+        if (!token) return res(null, { ok: false, error: 'нет токена Kairema' })
+        kairemaCall('GET', '/profile', token, undefined, 3000)
+          .then((r) =>
+            res(
+              null,
+              Array.isArray(r.data.providers)
+                ? { ok: true, active: String(r.data.active || ''), providers: r.data.providers.map((x) => ({ id: String(x.id), name: String(x.name || x.id) })) }
+                : { ok: false, error: r.data.error || 'профиль недоступен' }
+            )
+          )
+          .catch(() => res(null, { ok: false, error: 'Kairema недоступна' }))
+        return
+      }
       if (method === 'AI_CHAT') {
-        // Модуль 1: { message, history } -> { ok, reply, provider } или { ok:false, error }.
+        // { message, history, mode, search } -> { ok, reply, source, provider, secs, fallback } или { ok:false, error }.
         const message = String(params.message || '').slice(0, MAX_MSG)
-        if (!message.trim()) {
-          return res(null, { ok: false, error: 'пустое сообщение' })
+        if (!message.trim()) return res(null, { ok: false, error: 'пустое сообщение' })
+        const mode = ['short', 'long', 'code'].includes(params.mode) ? params.mode : 'short'
+        const my = ++aiSeq
+        const role = ['study', 'simple', 'translate', 'brief'].includes(params.role) ? params.role : ''
+        const p = {
+          message,
+          history: cleanHistory(params.history),
+          mode,
+          search: params.search === true,
+          role,
+          provider: String(params.provider || '').slice(0, 40),
         }
-        // system необязателен: квест передаёт свой промпт, чат — обычный.
-        const system = typeof params.system === 'string' && params.system.trim() ? params.system.slice(0, 1500) : null
-        const payload = { message, history: cleanHistory(params.history) }
-        if (system) payload.system = system
-        workerPost('/ai/chat', payload)
-          .then((body) => res(null, body))
-          .catch((err) => res(String((err && err.message) || err)))
+        askAi(p, () => my !== aiSeq)
+          .then((out) => res(null, my === aiSeq ? out : { ok: false, error: 'отменено' }))
+          .catch((err) => res(null, my === aiSeq ? { ok: false, error: String((err && err.message) || err) } : { ok: false, error: 'отменено' }))
         return
       }
       if (method === 'WEB_SEARCH') {

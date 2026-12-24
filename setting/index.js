@@ -21,6 +21,16 @@ AppSettingsPage({
         settingsKey: 'bridgeToken',
         placeholder: 'та же строка, что в скрипте моста (X-Bridge-Token)',
       }),
+      TextInput({
+        label: 'Токен Kairema',
+        settingsKey: 'kairemaToken',
+        placeholder: 'Kairema: Настройки, Часы, скопировать токен',
+      }),
+      TextInput({
+        label: 'ID провайдера Kairema',
+        settingsKey: 'kairemaProvider',
+        placeholder: 'пусто = активный провайдер Kairema',
+      }),
     ])
   },
 })

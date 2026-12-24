@@ -31,6 +31,6 @@ test('все литеральные ссылки icons/*.png из страниц
       for (const m of t.matchAll(/icons\/([a-z0-9-]+)\.png/g)) names.add(m[1] + '.png')
     }
   }
-  assert.ok(names.size > 0)
+  // Литеральные пути не обязательны: страницы берут иконки через iconSrc (имя + размер).
   for (const f of names) assert.ok(existsSync(join(DIR, f)), 'нет файла: ' + f)
 })

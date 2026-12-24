@@ -1,16 +1,16 @@
 import { push } from '@zos/router'
+import { createWidget, widget } from '@zos/ui'
 import { COLOR, TYPE } from '../lib/theme.js'
-import { background, statusBar, tile, pill } from '../lib/components.js'
+import { background, statusBar, pill, label, iconSrc } from '../lib/components.js'
+import { LAYOUT } from '../lib/askview.js'
 
-// Главное меню: четыре круглые плитки 2×2 и компактная кнопка «Каталог» в нижней дуге.
-// Плитки чуть сдвинуты вверх, чтобы кнопка не касалась нижнего ряда (safe zone 216 px от центра).
-// Касание — переход на страницу модуля.
-const R = 68
-const TILES = [
-  { cx: 140, cy: 152, label: 'ИИ-чат', glyph: 'AI', icon: 'icons/sparkle.png', accent: COLOR.ai, page: 'page/chat' },
-  { cx: 340, cy: 152, label: 'Браузер', glyph: 'www', icon: 'icons/globe.png', accent: COLOR.browser, page: 'page/browser' },
-  { cx: 140, cy: 300, label: 'Telegram', glyph: 'TG', icon: 'icons/plane.png', accent: COLOR.telegram, page: 'page/telegram' },
-  { cx: 340, cy: 300, label: 'Тесты', glyph: '123', icon: 'icons/gear.png', accent: COLOR.tests, page: 'page/tests' },
+// Главное меню по макету: четыре карточки 2×2 (иконка и подпись) и кнопка «Каталог».
+// Геометрия — LAYOUT.menu в lib/askview.js (углы внутри безопасной зоны, проверяет тест).
+const CARDS = [
+  { label: 'Kairema AI', icon: 'chat', page: 'page/chat' },
+  { label: 'Браузер', icon: 'globe', page: 'page/browser' },
+  { label: 'Telegram', icon: 'plane', page: 'page/telegram' },
+  { label: 'Тесты', icon: 'gear', page: 'page/tests' },
 ]
 
 let stopStatus = null
@@ -19,26 +19,25 @@ Page({
   build() {
     background()
     stopStatus = statusBar().stop
-    TILES.forEach((t) =>
-      tile({
-        cx: t.cx,
-        cy: t.cy,
-        r: R,
-        label: t.label,
-        glyph: t.glyph,
-        icon: t.icon || null,
-        accent: t.accent,
-        sub: '',
-        onTap: t.page ? () => push({ url: t.page }) : null,
+    CARDS.forEach((c, i) => {
+      const r = LAYOUT.menu.cards[i]
+      // Касание: сама карточка — BUTTON (он же фон), иконка и подпись рисуются поверх.
+      createWidget(widget.BUTTON, {
+        ...r,
+        radius: 26,
+        text: '',
+        normal_color: COLOR.surface,
+        press_color: COLOR.surfaceAlt,
+        click_func: () => push({ url: c.page }),
       })
-    )
+      createWidget(widget.IMG, { x: r.x + r.w / 2 - 14, y: r.y + 18, w: 28, h: 28, src: iconSrc(c.icon, 28), auto_scale: true })
+      label({ x: r.x, y: r.y + 62, w: r.w, h: 28, text: c.label, size: TYPE.body, color: COLOR.text })
+    })
     pill({
-      x: 162,
-      y: 384,
-      w: 156,
-      h: 56,
+      ...LAYOUT.menu.catalog,
       text: 'Каталог',
       icon: 'grid',
+      iconSize: 28,
       size: TYPE.body,
       onTap: () => push({ url: 'page/catalog' }),
     })
